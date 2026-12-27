@@ -1,0 +1,10 @@
+/target
+**/target
+# tauri-build rewrites these ACL schemas on every build; they are build products.
+crates/bypass-gui/gen/
+.vs/
+bin/
+obj/
+__pycache__/
+*.pyc
+*.user

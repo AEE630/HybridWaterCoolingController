@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">
+  <!-- Clearflow / 澄流: two interlocking, open flow paths. Existing neutral-950 / primary-300. -->
+  <rect width="64" height="64" rx="16" fill="#11151f"/>
+  <g fill="none" stroke="#71f7ca" stroke-width="6" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M40 16H28a12 12 0 0 0 0 24h8"/>
+    <path d="M24 48h12a12 12 0 0 0 0-24h-8"/>
+  </g>
+</svg>

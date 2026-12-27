@@ -1,0 +1,6 @@
+bin/
+obj/
+
+# The operator's elevated run log (the documented path is ../analysis/sidecar-lhm-run.log in the
+# rev2 checkout) must never be committed from this repository, however it is spelled or copied.
+sidecar-lhm-run.log

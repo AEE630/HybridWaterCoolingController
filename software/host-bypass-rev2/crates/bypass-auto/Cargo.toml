@@ -1,0 +1,13 @@
+[package]
+name = "bypass-auto"
+version.workspace = true
+edition.workspace = true
+description = "Host-side replica of the mainline RP2040 AUTO dual-PI law (states, clamps, anti-windup, slew)"
+publish = false
+
+[lib]
+name = "bypass_auto"
+path = "src/lib.rs"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }

@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="studio-light" data-design="studio">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
+    <script src="../../crates/bypass-gui/frontend/theme-init.js"></script>
+    <link rel="icon" type="image/svg+xml" href="../../crates/bypass-gui/frontend/assets/clearflow.svg" />
+    <title>UI 预览 · 澄流</title>
+    <!-- Real production stylesheet: the preview has no visual fork. -->
+    <link rel="stylesheet" href="../../crates/bypass-gui/frontend/styles.css" />
+    <link rel="stylesheet" href="../../crates/bypass-gui/frontend/themes/tokens.css" />
+    <link rel="stylesheet" href="../../crates/bypass-gui/frontend/themes/studio.css" />
+    <link rel="stylesheet" href="preview.css" />
+  </head>
+  <body>
+    <div id="app" class="app-root"></div>
+
+    <div class="preview-toolbar" role="toolbar" aria-label="预览夹具控制（test-only）">
+      <span class="preview-title">UI 预览 · 夹具快照</span>
+      <span class="preview-testonly">test-only · 不进 Tauri frontendDist / 发布包</span>
+      <button id="preview-pause" class="preview-button" type="button" aria-pressed="false">暂停</button>
+      <button id="preview-disconnect" class="preview-button" type="button" aria-pressed="false">断开夹具</button>
+      <button id="preview-reset" class="preview-button" type="button">新会话</button>
+      <label class="preview-field" for="preview-sidecar">
+        <span>侧车</span>
+        <select id="preview-sidecar" class="preview-select"></select>
+      </label>
+      <output id="preview-output" class="preview-output" aria-live="off"></output>
+    </div>
+
+    <noscript>预览页需要启用脚本。</noscript>
+    <script type="module" src="preview.js"></script>
+  </body>
+</html>

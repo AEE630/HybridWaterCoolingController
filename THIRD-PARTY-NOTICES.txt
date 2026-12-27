@@ -1,0 +1,87 @@
+Hybrid Water Cooling Controller / Clearflow
+Copyright (c) Clearflow contributors
+
+本项目自行编写的源码使用 GNU Affero General Public License 第 3 版。完整条款见 LICENSE。
+第三方组件及嵌入资源按下列原有许可提供，各自的版权、免责声明和例外条款继续有效。
+安装包、固件和可选监测程序所含组件不同。本清单覆盖这些构建的并集。
+不附加阻止用户依法修改、替换、重新链接或为调试修改而逆向工程的限制。
+
+一、获取源码及重新构建
+
+https://github.com/AEE630/HybridWaterCoolingController/releases
+打开所下载文件实际所属的发布批次，下载该标签的 Source code 及 ThirdPartySources.zip。
+沿用旧批次文件时请按下载链接中的标签查找。项目根目录 README.md 包含构建和安装方法。
+可在本地修改项目或替换依赖再构建。自编译固件可通过物理 BOOTSEL 安装，无需官方密钥。
+第三方库沿用上游版本，未对其源码作项目专用修改。许可证文本按组件归集，可能合并重复内容。
+
+二、Windows x64 应用及安装程序
+
+licenses/dependencies.json 列出 Cargo.lock 的全部外部包、版本、声明许可和 SHA-256。
+windows 字段表示 Windows MSVC 依赖图，包含构建工具和宏，不代表每项都链接进程序。
+可从 https://crates.io/crates/<名称>/<版本> 获取对应包，或按 Cargo.lock 执行 cargo fetch --locked。
+多选许可按可选的 MIT、Apache-2.0 或其他兼容项使用，AND 组合同时遵守。
+各包提供的许可及声明见 licenses/Rust.txt，标准库见 licenses/Rust-standard-library.txt。
+Tauri、wry、tao 及插件保留原作者声明。Unicode 数据及代码参见 licenses/Unicode-3.0.txt。
+MPL-2.0 源码获取及修改权适用于以下文件所属库，许可全文见 licenses/MPL-2.0.txt。
+软件发布批次的附件还包含以下原始 .crate 源码包，可按 tar.gz 解压。
+
+https://crates.io/crates/cssparser/0.37.0
+https://crates.io/crates/cssparser-macros/0.7.1
+https://crates.io/crates/dtoa-short/0.3.5
+https://crates.io/crates/option-ext/0.2.0
+https://crates.io/crates/selectors/0.38.0
+https://crates.io/crates/serialport/4.10.1
+
+webview2-com-sys 0.39.1 在 MSVC 下静态链接 Microsoft.Web.WebView2 1.0.3800.47
+中的 WebView2LoaderStatic.lib。微软许可、第三方声明、NSIS 3.13、NSISdl、Modern UI 2 和
+nsis_tauri_utils 0.6.1 的声明见 licenses/Windows.txt。NSIS 使用 zlib 压缩，许可见其中的 COPYING。
+https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3800.47
+https://sourceforge.net/projects/nsis/files/NSIS%203/3.13/
+WebView2 Runtime 由 Microsoft 单独提供，未将其固定版本打包。缺失时安装器可请求微软引导程序。
+
+三、固件
+
+Arduino-Pico 和 ArduinoCore-API 使用 LGPL 2.1 或适用文件指定的后续版本。
+参见 licenses/LGPL-2.1.txt。固件批次附件包含 RP2040 核心、API 和构建脚本的相关源码。
+使用下列提交可重建依赖，先取得平台和递归子模块，按 README 使用相同环境重新编译。
+可在 PlatformIO 的 framework-arduinopico 包中替换核心或 API，清理对应工程构建输出后重建。
+固件构建不需要更新签名私钥，保留 USB BOOTSEL 刷写和替换能力。
+
+PlatformIO Raspberry Pi 平台 1.20.0（构建工具，Apache-2.0）
+https://github.com/maxgerhardt/platform-raspberrypi/tree/5d4561a05e3b212660ac6fdd3fbfb328d1988aa1
+Arduino-Pico 1.60100.0 / Earle F. Philhower, III and contributors
+https://github.com/earlephilhower/arduino-pico/tree/fd65f6d4ab168d4bb181a3709738fe353ac93585
+ArduinoCore-API / Arduino and contributors
+https://github.com/earlephilhower/ArduinoCore-API/tree/82928635c893189343cf8eb78569f0c4136fded0
+Pico SDK 2.3.0 / Raspberry Pi (Trading) Ltd. / BSD-3-Clause
+https://github.com/raspberrypi/pico-sdk/tree/98a542c1a62fb549ffb5d66a3e5892b06276b670
+TinyUSB 0.18.0 / hathach / MIT
+https://github.com/hathach/tinyusb/tree/86ad6e56c1700e85f1c5678607a762cfe3aa2f47
+Arm GCC 16.1.0 / libgcc 与 libstdc++ 的适用运行库例外见 licenses/GCC-exception-3.1.txt
+和 licenses/GPL-3.0-or-later.txt。Newlib 4.6.0 各文件的条款及其他固件声明见 licenses/Firmware.txt。
+https://github.com/earlephilhower/pico-quick-toolchain/releases/tag/5.0.0
+https://github.com/RTEMS/sourceware-mirror-newlib-cygwin/tree/newlib-4.6.0
+本项目面向无无线功能的 RP2040 Pico。以上说明不授予另行加入蓝牙栈或无线固件的分发权。
+
+四、可选监测侧车
+
+首发只提供侧车源码和构建方式。NSIS 不含该程序、LHM 或 PawnIO 驱动。
+依赖版本、NuGet 内容哈希和上游源码见 licenses/dependencies.json 的 nuget 项。
+还原命令为 dotnet restore --locked-mode。NuGet 包见 https://www.nuget.org/packages/<名称>/<版本>。
+MPL-2.0 组件的源代码提供给接收者，以下链接指向发布包注明的源代码提交。
+LibreHardwareMonitorLib 0.9.6 / LibreHardwareMonitor
+https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701
+BlackSharp.Core 1.0.7 / Florian K.
+https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0
+DiskInfoToolkit 1.1.2 / Florian K.
+https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea
+RAMSPDToolkit-NDD 1.4.2 / Florian K.
+https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce
+
+LHM 内嵌 PawnIO.Modules 0.2.2，Copyright (C) 2025 namazso，LGPL-2.1-or-later。
+https://github.com/namazso/PawnIO.Modules/tree/0.2.2
+修改模块后按上游方法重新生成，替换 LHM 工程 Resources/PawnIo 下相应嵌入资源并重建库，
+再让侧车引用所构建的库。系统的驱动和模块信任策略可能限制加载。请保留平台安全设置。
+HidSharp 2.6.4 / James F. Bellinger 使用 Apache-2.0。Mono.Posix.NETStandard 1.0.0
+与 .NET 系统库的适用条款、LHM 上游声明及设备数据声明见 licenses/Sidecar.txt。
+独立分发侧车二进制时，请同时提供依赖声明、所含 LGPL 模块对应源码和重建材料。

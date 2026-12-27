@@ -1,0 +1,16 @@
+[package]
+name = "bypass-core"
+version = "0.1.0"
+edition = "2021"
+description = "Ultra-lean, high-performance host-side serial bypass client library for Hybrid Water Cooling Controller"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serialport = "4.10.1"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Devices_Communication", "Win32_Foundation"] }
+
+[lib]
+name = "bypass_core"
+path = "src/lib.rs"

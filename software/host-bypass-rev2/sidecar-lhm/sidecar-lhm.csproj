@@ -1,0 +1,36 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <!-- GitHub Source Link rejects the 64-character object IDs used by this repository. -->
+    <EnableSourceLink>false</EnableSourceLink>
+    <AssemblyName>sidecar-lhm</AssemblyName>
+    <Product>Clearflow</Product>
+    <Company>Clearflow contributors</Company>
+    <Copyright>Copyright (c) Clearflow contributors</Copyright>
+    <AssemblyTitle>Clearflow hardware monitor</AssemblyTitle>
+    <Description>Clearflow hardware monitor</Description>
+    <!-- Keep the same three-part product version even for standalone dotnet publish. -->
+    <_GuiConfig>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../crates/bypass-gui/tauri.conf.json'))</_GuiConfig>
+    <Version>$([System.Text.RegularExpressions.Regex]::Match('$(_GuiConfig)', '"version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value)</Version>
+    <InformationalVersion>$(Version)</InformationalVersion>
+    <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+    <RestoreLockedMode>true</RestoreLockedMode>
+    <_LegalRoot>$(MSBuildThisFileDirectory)../../../</_LegalRoot>
+    <_LegalRoot Condition="Exists('$(_LegalRoot)tools/public-source/LICENSE')">$(_LegalRoot)tools/public-source/</_LegalRoot>
+    <RootNamespace>SidecarLhm</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <!-- No application manifest here on purpose: elevation policy is P3-S-2's sole task. -->
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Content Include="$(_LegalRoot)LICENSE;$(_LegalRoot)THIRD-PARTY-NOTICES.txt" Link="%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <Content Include="$(_LegalRoot)licenses/*" Link="licenses/%(Filename)%(Extension)" CopyToPublishDirectory="PreserveNewest" />
+    <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+  </ItemGroup>
+
+</Project>

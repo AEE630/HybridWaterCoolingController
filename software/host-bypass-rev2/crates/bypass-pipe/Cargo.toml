@@ -1,0 +1,22 @@
+# Round 3, seat P3-R-1: the Rust-side client of the sidecar's NDJSON named pipe.
+#
+# ZERO EXTERNAL DEPENDENCIES, measured rather than chosen — see
+# `scratch/plan/p3-r-1-pipe-client-2026-10-18.md` §1/§3 for the std-first probe results that
+# decided this. `serde`/`serde_json`/`windows*` all exist in this workspace's resolved graph already
+# (bypass-gui pulls them through tauri), but none of them is *needed* here, and taking one would
+# widen `bypass-gui/Cargo.toml`'s dependency whitelist transitively the day P3-R-2 adds this crate
+# as a path dependency. So the line codec is hand-written strict JSON in `src/json.rs`, the same way
+# `bypass-gui/src/json.rs` is a hand-written renderer.
+#
+# This crate is a LIB only. It must build and test without Tauri, without the frontend, without node
+# and without a running sidecar (ruling 11 of `impl-split-bypass-gui-auto-ff-2026-10-17.md` §8).
+[package]
+name = "bypass-pipe"
+version = "0.1.0"
+edition = "2021"
+description = "Named-pipe client for the LHM sidecar: NDJSON frame reader, Win32 error-code to status-word mapping"
+publish = false
+
+[lib]
+name = "bypass_pipe"
+path = "src/lib.rs"

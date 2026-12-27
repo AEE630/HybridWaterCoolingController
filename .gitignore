@@ -1,0 +1,12 @@
+/artifacts/
+**/.pio/
+**/target/
+**/bin/
+**/obj/
+**/__pycache__/
+.vscode/
+*.key
+*.pem
+*.pfx
+.env
+*.user

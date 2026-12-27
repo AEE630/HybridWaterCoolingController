@@ -1,0 +1,55 @@
+# M1-A1: the read-only Tauri 2 shell.
+#
+# Versions follow the debug station's `bypass-gui/Cargo.toml` literally:
+# `tauri = "2"` / `tauri-build = "2"` (resolved 2.12.1 / 2.7.1 in the legacy
+# lock), `serde = "1"` + derive, `serde_json = "1"`, and the same tokio feature
+# triple. `bypass-core` is the ported library (list_ports + the 24-byte decoder
+# the fixture test pins itself against).
+#
+# M1-A2 adds `bypass-pipe`: `source_state.rs` is the read-only source projection
+# ported with its 38 contract cases, and it needs the peer's frame plus win32
+# mapping types. The module is not wired into the M1 tick (the frozen 13-key
+# payload has no `source` slot yet); M2 wires it with the control plane.
+# `bypass-feed` (M3-S1) owns the feed-forward shape (τ, gains, branch cap);
+# `src/feed.rs` only turns its `FilterState` into the seven-key `feedforward`
+# object and the optional `FeedMix`.
+[package]
+name = "bypass-gui"
+version.workspace = true
+edition.workspace = true
+description = "Clearflow water cooling controller for Windows"
+publish = false
+
+[[bin]]
+name = "bypass-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+bypass-auto = { path = "../bypass-auto" }
+bypass-core = { path = "../bypass-core" }
+bypass-feed = { path = "../bypass-feed" }
+bypass-pipe = { path = "../bypass-pipe" }
+tauri = { version = "2", features = ["tray-icon"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62.2", features = ["Win32_Devices_Display", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Direct3D_Fxc"] }
+base64 = "0.22"
+minisign-verify = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["native-tls", "system-proxy"] }
+semver = { version = "1", features = ["serde"] }
+sha2 = "0.10"
+tempfile = "3"
+tauri-plugin-updater = { version = "2.14", default-features = false, features = ["native-tls", "system-proxy"] }
+windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Properties", "Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_IO", "Win32_System_Ioctl", "Win32_System_JobObjects", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+
+# Bench-only: `examples/read_only_probe.rs` opens the board's port directly so it can tally
+# raw 24-byte frames without the shipping engine's heartbeat. Same version `bypass-core`
+# already links; nothing here is compiled into the GUI binary or reachable at runtime.
+[dev-dependencies]
+serialport = "4.10.1"

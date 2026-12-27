@@ -1,0 +1,24 @@
+# TEST FIXTURE — not source, not a spec, do not evolve it here.
+#
+# Verbatim copy of the two banned-word tables in
+# Software.host.bypass/bypass-gui/src/mock.rs (the narrow 15-word table at
+# lines 6085-6088, the wide 19-word table at lines 7965-7968). rev2 does not
+# carry bypass-gui yet; this file exists only so
+# words::tests::the_banned_table_is_the_gui_gate_wide_table_read_off_disk can
+# keep comparing BANNED_SUBSTRINGS against the frozen gate text instead of
+# against a paragraph about it.
+#
+# M1 RE-CONNECTION POINT: when bypass-gui is ported into rev2, delete this file
+# and point that test back at the live ../bypass-gui/src/mock.rs. Until then the
+# words below are a byte-for-byte transcription; any change must be made in the
+# GUI gate first and copied here.
+
+        for banned in [
+            "param", "calib", "mode", "pid", "kp", "ki", "can", "ble", "s1", "s2", "lhm",
+            "slip", "esp32", "tauri", "webview",
+        ] {
+
+        for banned in [
+            "param", "calib", "mode", "pid", "kp", "ki", "can", "ble", "s1", "s2", "lhm",
+            "slip", "esp32", "tauri", "webview", "ack", "rtt", "timestamp", "rssi",
+        ] {

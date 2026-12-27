@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "M1 read-only shell: core IPC + the event channel, nothing else. No fs, no shell, no http. `core:window:allow-destroy` is the D4 close guard's only write: window.close() is a no-op in WebView2, so the confirmed close goes through the handle's destroy().",
+  "windows": ["main"],
+  "permissions": ["core:default", "core:window:allow-destroy"]
+}

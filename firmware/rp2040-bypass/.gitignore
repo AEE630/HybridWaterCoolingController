@@ -1,0 +1,6 @@
+# PlatformIO build artifacts for this env (~9 MB of .o/.elf/.uf2/.bin, never a source of truth).
+# The root .gitignore lists the other firmware dirs explicitly; this tree needs its own entry.
+.pio/
+
+# Bytecode from the bench scripts in scripts/ and in the inert variant's scripts/
+__pycache__/
