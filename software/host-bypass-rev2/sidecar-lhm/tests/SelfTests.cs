@@ -4,6 +4,7 @@ using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Threading;
 using SidecarLhm.Elevation;
 using SidecarLhm.Protocol;
@@ -1714,11 +1715,7 @@ public static class SelfTests
         a.True(openedLine.Contains("\"outcome\":\"ring0_channel_open\""), "the success word is writable");
         a.Equal(IdentityWords.Unverified, a.AsHello(a.Decode(openedLine)).Identity, "and still does not make the peer verified");
 
-        // The three library cells state their own availability, and this case judges **the rule**, not
-        // the package version: a cell whose member the loaded library exports must be self-reported with
-        // a value, and one it does not export must be `no_producer` with none. That reads the same way on
-        // a 0.9.4 build (both booleans absent) and on the 0.9.6 build this project now references (the
-        // registry boolean and the version text present, the handle boolean still absent).
+        // IsInstalled can report false while the exported Version property returns null.
         var installed = DriverSelfReport.Installed();
         var loaded = DriverSelfReport.Loaded();
         var version = DriverSelfReport.InstalledVersion();
@@ -1731,8 +1728,9 @@ public static class SelfTests
         a.Equal(SelfReportStateWords.NoProducer, loaded.State,
             "the loaded cell stays a missing fact: reading it would mean loading a driver module");
         a.True(!loaded.Value.HasValue, "and that missing fact is never rendered as a boolean");
-        a.Equal(DriverSelfReport.VersionIsExported(), version.State == SelfReportStateWords.SelfReported,
-            "the version cell follows the same rule as the installed one");
+        a.Equal(DriverSelfReport.InstalledDriverVersion() is not null,
+            version.State == SelfReportStateWords.SelfReported, "a version requires an actual reading");
+        a.Equal(version, decoded.DriverVersion, "the handshake preserves the driver's version report");
         a.Equal(installed.State, Program.BuildHelloFromRuntime().DriverInstalled.State,
             "the bare and the facts handshake ask the library the same question");
         // The device-open object never borrows the boolean slot: it states an outcome and a number. This
@@ -1758,9 +1756,15 @@ public static class SelfTests
         a.Equal(ProtocolErrorClassWords.BadWord, basisFailure.Class, "an unpinned version basis is refused");
         a.Equal("lib_version_basis", basisFailure.Field, "by the field name");
 
-        var noCode = line.Replace("\"code\":5,\"code_space\":\"win32\",", "");
-        a.False(FrameCodec.Decode(noCode).Ok, "a probe that ran but withholds its number is refused");
-        a.Equal("ring0_probe.code", FrameCodec.Decode(noCode).Failure!.Field, "and named by it");
+        // Remove the measured code regardless of whether the device opened, was missing or refused access.
+        var noCode = JsonNode.Parse(line)!;
+        var probe = noCode["ring0_probe"]!.AsObject();
+        a.True(probe.Remove("code"), "the original probe carried a code");
+        a.True(probe.Remove("code_space"), "the original probe named its code space");
+        var rejected = FrameCodec.Decode(noCode.ToJsonString());
+        a.False(rejected.Ok, "a probe that ran but withholds its number is refused");
+        a.Equal(ProtocolErrorClassWords.MissingField, rejected.Failure?.Class, "a missing code is diagnosed");
+        a.Equal("ring0_probe.code", rejected.Failure?.Field, "and named by it");
 
         var noIdentity = line.Replace("\"identity\":\"unverified\",", "");
         a.Equal(ProtocolErrorClassWords.MissingField, FrameCodec.Decode(noIdentity).Failure!.Class, "a handshake with no identity word is a missing field");
@@ -2641,15 +2645,11 @@ public static class SelfTests
         a.Equal(true, handed.Value, "and carries the value it was handed, not an inferred one");
         a.Equal(DriverSelfReport.ProcessHandleBasis, handed.Basis, "naming the plane it came from");
 
-        // Judged as a rule, not as the answer one package version happens to give: the hand-over reports
-        // a text exactly when the loaded library exports the static member, and no text exactly when it
-        // does not. P3-S-4a pinned the 0.9.4 side of that rule as "`is null`"; on 0.9.6 the same rule
-        // says "a version-shaped string", which is the point of writing it as a rule.
+        var member = IndependentStaticMember("Version");
+        a.Equal(member is not null, DriverSelfReport.VersionIsExported(), "the export check matches reflection");
         var rawVersion = DriverSelfReport.InstalledDriverVersion();
-        a.Equal(DriverSelfReport.VersionIsExported(), rawVersion is not null,
-            "the version hand-over answers exactly when the loaded library exports the member");
-        a.True(!DriverSelfReport.VersionIsExported() || rawVersion!.Length > 0,
-            "and when it answers it answers with text, not with an empty stand-in");
+        a.Equal(member?.GetValue(null)?.ToString(), rawVersion, "the hand-over preserves a missing or real reading");
+        a.True(rawVersion is null || !string.IsNullOrWhiteSpace(rawVersion), "a version cannot be blank");
 
         var versionCell = DriverSelfReport.InstalledVersion();
         a.Equal(rawVersion is null || rawVersion.Length == 0 ? SelfReportStateWords.NoProducer : SelfReportStateWords.SelfReported,
@@ -2857,26 +2857,14 @@ public static class SelfTests
         a.NotEqual(DriverSelfReport.ProcessHandleBasis, DriverSelfReport.InstalledImageBasis,
             "nor the handle word the loaded cell would answer with");
 
-        a.Equal(exported is not null, cell.State == SelfReportStateWords.SelfReported,
-            "self-reported exactly when the loaded library really exports the static member");
-        a.Equal(exported is not null, cell.Value is not null,
-            "and a value exactly then — no_producer never arrives with a version text");
-
-        if (exported is not null)
-        {
-            var independent = exported.GetValue(null)?.ToString();
-            a.Equal(independent, cell.Value,
-                "the wire value equals an independent reflection read of the same member");
-            a.True(!string.IsNullOrWhiteSpace(independent), "and that read is a text, not an empty stand-in");
-            a.NotEqual(hello.LibVersion, cell.Value!,
-                "the driver version is not the library version: two planes, two readings");
-            a.Equal(hello.DriverVersion?.Value, cell.Value, "the handshake emits what the producer read");
-        }
-        else
-        {
-            a.True(false, "the referenced library exports no static Version, so this build cannot answer for the cell");
-            return;
-        }
+        a.Equal(typeof(Version), exported?.PropertyType, "the referenced library must export a static Version");
+        var independent = exported?.GetValue(null)?.ToString();
+        a.Equal(independent is null ? SelfReportStateWords.NoProducer : SelfReportStateWords.SelfReported,
+            cell.State, "an exported property may return null when PawnIO is absent");
+        a.Equal(independent, cell.Value, "the wire value equals an independent read of the driver version");
+        a.Equal(cell, hello.DriverVersion, "the handshake emits the complete report");
+        if (independent is not null)
+            a.True(!string.IsNullOrWhiteSpace(independent), "a real driver version cannot be blank");
 
         var decoded = a.AsHello(a.Decode(line));
         a.True(decoded.DriverVersion is not null, "the cell round-trips as its own object");
@@ -2936,6 +2924,15 @@ public static class SelfTests
         var spaced = DriverVersionReport.AssertedText(" 1.2.3 ", DriverSelfReport.InstalledImageBasis, "PawnIo.Version");
         a.Equal(SelfReportStateWords.SelfReported, spaced.State, "a real text is reported");
         a.Equal("1.2.3", spaced.Value, "and the payload keeps one spelling of it, without the padding");
+
+        // Exercise both wire shapes on every machine, including runners without PawnIO.
+        foreach (var report in new[] { fromNothing, spaced })
+        {
+            var encoded = FrameCodec.Encode(hello with { DriverVersion = report });
+            var value = JsonNode.Parse(encoded)!["driver_version"]!.AsObject();
+            a.Equal(report.Value is not null, value.ContainsKey("value"), "only real versions emit a value key");
+            a.Equal(report, a.AsHello(a.Decode(encoded)).DriverVersion, "version report round-trips");
+        }
     }
 
     /// The reflection read this gate makes for itself, independent of <see cref="DriverSelfReport"/>.
