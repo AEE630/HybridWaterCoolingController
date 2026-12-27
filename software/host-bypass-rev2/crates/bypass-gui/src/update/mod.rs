@@ -8,6 +8,8 @@ mod firmware;
 #[cfg(windows)]
 mod github;
 #[cfg(windows)]
+mod sidecar;
+#[cfg(windows)]
 mod uf2;
 #[cfg(windows)]
 mod windows_usb;
@@ -54,6 +56,7 @@ async fn read_limited(
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
     Software,
+    Sidecar,
     Firmware,
 }
 
@@ -92,6 +95,8 @@ pub struct Updates {
     operation: tokio::sync::Mutex<()>,
     #[cfg(windows)]
     software: Mutex<Option<(tauri_plugin_updater::Update, String)>>,
+    #[cfg(windows)]
+    sidecar: Mutex<Option<sidecar::Offer>>,
     #[cfg(windows)]
     firmware: Mutex<Option<firmware::Offer>>,
 }
@@ -154,6 +159,7 @@ pub async fn install_update(
         let _operation = updates.operation.try_lock().map_err(|_| "update_busy")?;
         let result = match kind {
             Kind::Software => updates.install_software(&app, &control, &version).await,
+            Kind::Sidecar => updates.install_sidecar(&app, &control, &version).await,
             Kind::Firmware => {
                 updates
                     .install_firmware(
@@ -193,6 +199,7 @@ impl Updates {
     async fn check(&self, app: &AppHandle, engine: &AppState, kind: Kind) -> Result<Check, String> {
         use tauri_plugin_updater::UpdaterExt;
         match kind {
+            Kind::Sidecar => self.check_sidecar(app).await,
             Kind::Software => {
                 *self.software.lock().unwrap() = None;
                 let entry = github::lookup(app, "software").await?;

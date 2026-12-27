@@ -3,6 +3,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <TargetFramework>net8.0</TargetFramework>
+    <RuntimeIdentifiers>win-x64</RuntimeIdentifiers>
     <!-- GitHub Source Link rejects the 64-character object IDs used by this repository. -->
     <EnableSourceLink>false</EnableSourceLink>
     <AssemblyName>sidecar-lhm</AssemblyName>
@@ -11,9 +12,8 @@
     <Copyright>Copyright (c) Clearflow contributors</Copyright>
     <AssemblyTitle>Clearflow hardware monitor</AssemblyTitle>
     <Description>Clearflow hardware monitor</Description>
-    <!-- Keep the same three-part product version even for standalone dotnet publish. -->
-    <_GuiConfig>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory)../crates/bypass-gui/tauri.conf.json'))</_GuiConfig>
-    <Version>$([System.Text.RegularExpressions.Regex]::Match('$(_GuiConfig)', '"version"\s*:\s*"([0-9]+\.[0-9]+\.[0-9]+)"').Groups[1].Value)</Version>
+    <!-- The optional sidecar can ship without republishing the GUI. -->
+    <Version>0.1.1</Version>
     <InformationalVersion>$(Version)</InformationalVersion>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <RestoreLockedMode>true</RestoreLockedMode>

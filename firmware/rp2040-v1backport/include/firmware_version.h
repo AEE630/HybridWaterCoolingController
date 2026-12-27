@@ -3,7 +3,7 @@
 
 #define V2_FIRMWARE_MAJOR 0u
 #define V2_FIRMWARE_MINOR 2u
-#define V2_FIRMWARE_PATCH 1u
+#define V2_FIRMWARE_PATCH 2u
 
 /* Keep the USB recovery experiment on its own signed update channel. */
 #if HWCC_USB_RECOVERY_ENABLED

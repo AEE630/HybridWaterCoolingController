@@ -1,0 +1,42 @@
+Clearflow LHM · Windows x64 对应源码和重建
+
+请从同一发布标签取得项目源码、Clearflow-LHM_<版本>_win-x64.zip 和 ThirdPartySources.zip。
+先核对发布签名与 SHA256SUMS.txt，分别解压。以下示例在两个解压目录的共同根目录运行。
+需要 Windows x64、PowerShell 7、.NET 8 运行时、可构建 net8.0 的 .NET SDK（实测 SDK 10）和 Pawn 4.1.7152。
+原始库版本、上游提交及筛选后的源码树摘要见 licenses/dependencies.json。各目录名称与清单中的组件对应。
+
+一、重新编译侧车
+
+进入项目标签的 software/host-bypass-rev2/sidecar-lhm，执行
+dotnet restore --locked-mode
+dotnet publish -c Release -r win-x64 --self-contained false -p:DebugType=None -p:DebugSymbols=false -o <新的输出目录>
+在上位机旁建立 sidecar-lhm 目录，放入整套文件。也可用 BYPASS_SIDECAR_EXE 指向自建的绝对路径。
+自建目录请手动维护。无需项目发布私钥。不要混用不同版本的文件。
+
+二、重建与替换内嵌模块
+
+LibreHardwareMonitorLib 内含 PawnIO.Modules 0.2.2（LGPL 2.1 或更新版本，头文件 0BSD）。
+允许按许可证修改、替换、重新链接和为调试这些修改进行逆向工程。请保留原有版权及许可。
+模块源文件、头文件和上游编译工作流在 PawnIO.Modules 下。编译器可从上游同一标签的
+_pawn/pawn-4.1.7152-1.el9.src.rpm 中取得 pawn-4.1.7152.zip，用其 compiler/CMakeLists.txt 构建 pawncc。
+在 PawnIO.Modules 目录内用以下选项编译每个引用的模块，将 <名称> 换成文件名主体。
+pawncc <名称>.p -iinclude -C64 '-;+' '-(+' -p
+
+以未修改源码验证时，在含 sidecar 和 sidecar-lhm 两个目录的解压根目录执行
+pwsh -NoProfile -File ./sidecar/rebuild-pawn.ps1 -SidecarDirectory ./sidecar-lhm -OutputDirectory ./rebuild -PawnCompiler <pawncc路径>
+脚本在新目录比较 12 份 AMX 与发行 DLL 中签名封装的载荷，在库源码副本内替换对应的
+LibreHardwareMonitorLib/Resources/PawnIo/<名称>.bin，重新构建 x64 库并读回每个资源。
+最后用副本中的侧车执行 hello --no-facts。测试使用未签名的 AMX 作为可辨识的资源，只验证编译、嵌入和库加载。
+如需复原原始资源，可用脚本的 Read-PawnResources 读出发行 DLL 各模块，原样写入对应的 .bin 文件。
+
+修改后重建时，将自行构建的模块资源放入上述位置，在包含 LibreHardwareMonitorLib.csproj 的目录执行
+dotnet build -c Release -f net8.0 -p:TargetFrameworks=net8.0 -p:RuntimeIdentifiers=win-x64 -p:Platform=x64 -p:GeneratePackageOnBuild=false -p:EnableSourceLink=false -o <库输出目录>
+将新 LibreHardwareMonitorLib.dll 复制到独立的侧车副本，替换同名 DLL，再用该副本的 hello --no-facts 检查库版本。
+上游签名仅适用于原始模块。官方驱动的信任策略可能阻止加载自建模块。不要绕过驱动签名检查或降低系统安全设置。
+硬件采样、驱动加载和签名不在此构建自检范围内。
+
+三、其他库
+
+BlackSharp.Core、DiskInfoToolkit 和 RAMSPDToolkit-NDD 附对应工程与许可。用各项目的 .csproj 构建 net8.0，
+普通库使用 Release，RAMSPDToolkit 必须使用 Release_NDD。DiskInfoToolkit 附设备库原文及压缩工具。
+再将输出的同名 DLL 替换至自建副本。上游独立 GUI、驱动安装器、WinRing0 资源和编译器二进制均未纳入附件。

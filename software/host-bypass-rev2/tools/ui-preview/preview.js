@@ -52,6 +52,7 @@ const app = createApp({
         return { ok: true, value: { configured: true, software_version: '0.1.0', software_installable: true } };
       }
       if (name === 'check_update') {
+        if (kind === 'sidecar') return { ok: true, value: { current: '', available: '0.1.1' } };
         return { ok: true, value: kind === 'software'
           ? { current: '0.1.0', available: '0.2.0' }
           : { current: '0.2.0', available: '0.2.1' } };

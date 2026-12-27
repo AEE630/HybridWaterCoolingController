@@ -65,7 +65,8 @@ https://github.com/RTEMS/sourceware-mirror-newlib-cygwin/tree/newlib-4.6.0
 
 四、可选监测侧车
 
-首发只提供侧车源码和构建方式。NSIS 不含该程序、LHM 或 PawnIO 驱动。
+可选的 Windows x64 侧车单独分发。NSIS 不含该程序、LHM 或 PawnIO 驱动。
+侧车 ZIP 不含独立驱动或 .NET 运行时。所用 LHM 组件内含 LGPL 模块，完整条款见 licenses/LGPL-2.1.txt。
 依赖版本、NuGet 内容哈希和上游源码见 licenses/dependencies.json 的 nuget 项。
 还原命令为 dotnet restore --locked-mode。NuGet 包见 https://www.nuget.org/packages/<名称>/<版本>。
 MPL-2.0 组件的源代码提供给接收者，以下链接指向发布包注明的源代码提交。
@@ -84,4 +85,6 @@ https://github.com/namazso/PawnIO.Modules/tree/0.2.2
 再让侧车引用所构建的库。系统的驱动和模块信任策略可能限制加载。请保留平台安全设置。
 HidSharp 2.6.4 / James F. Bellinger 使用 Apache-2.0。Mono.Posix.NETStandard 1.0.0
 与 .NET 系统库的适用条款、LHM 上游声明及设备数据声明见 licenses/Sidecar.txt。
-独立分发侧车二进制时，请同时提供依赖声明、所含 LGPL 模块对应源码和重建材料。
+侧车 ZIP 对应批次的 ThirdPartySources.zip 内附 sidecar/ 下各组件源码及 sidecar/BUILD.txt 重建说明。
+项目标签下的 software/host-bypass-rev2/sidecar-lhm/ 包含侧车源码及锁定的构建输入。
+保留修改、替换、重新链接及为调试修改进行逆向工程的权利，修改后的模块不继承上游签名。

@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import tomllib
 import zipfile
+import sidecar
 
 ROOT = Path(__file__).resolve().parents[1]
 HOST = ROOT / "software/host-bypass-rev2"
@@ -42,7 +43,9 @@ def check_inventory():
     require(rust == resolved, "Cargo.lock changed. Review licenses and source distribution.")
     nuget = {p["name"]: (p["version"], p["contentHash"]) for p in inventory["nuget"]}
     targets = load(HOST / "sidecar-lhm/packages.lock.json")["dependencies"]
-    require(set(targets) == {"net8.0"}, "Review the new .NET targets")
+    require(set(targets) == {"net8.0", "net8.0/win-x64"}, "Review the new .NET targets")
+    for name, package in targets["net8.0/win-x64"].items():
+        require(package == targets["net8.0"].get(name), f"Unreviewed win-x64 package: {name}")
     packages = {name: (p["resolved"], p["contentHash"]) for name, p in targets["net8.0"].items()}
     require(nuget == packages, "NuGet packages changed. Review licenses and embedded components.")
     for project in ("rp2040-v2", "rp2040-v1backport", "rp2040-bypass"):
@@ -119,6 +122,8 @@ def main():
             add_rust_sources(archive, inventory)
         if any(args.assets.glob("*.uf2")):
             add_firmware_sources(archive)
+        if any(args.assets.glob("Clearflow-LHM_*_win-x64.zip")):
+            sidecar.add_sources(archive, inventory)
 
 
 if __name__ == "__main__":

@@ -36,6 +36,37 @@ async function openFirmwareConfirmation(board, variant) {
   return { row, install, confirm, installs };
 }
 
+test('optional monitor has its own explicit confirmation, failure recovery and installed version', async () => {
+  const env = installDom();
+  const calls = [];
+  try {
+    const view = createUpdatesView({
+      async invoke(name, args) {
+        if (name === 'update_status') return configured;
+        calls.push([name, args]);
+        if (name === 'check_update') return { ok: true, value: { current: '', available: '0.1.1' } };
+        return calls.length === 2 ? { ok: false, error: 'sidecar_running' }
+          : { ok: true, value: { version: args.version } };
+      },
+    }, () => false);
+    await view.refresh();
+    const row = view.el.querySelector('[data-update="sidecar"]');
+    for (const attempt of [1, 2]) {
+      click(findButton(row, t('update.check')));
+      await flush();
+      assert.ok(row.textContent.includes(t('update.notInstalled')));
+      click(findButton(row, t('update.installVersion', { version: '0.1.1' })));
+      assert.deepEqual(calls.at(-1), ['check_update', { kind: 'sidecar' }]);
+      assert.equal(row.querySelector('.update-confirm').hidden, false);
+      click(findButton(row, t('update.confirm', { name: t('update.sidecar'), version: '0.1.1' })));
+      await flush();
+      assert.deepEqual(calls.at(-1), ['install_update', { kind: 'sidecar', version: '0.1.1' }]);
+      assert.ok(row.textContent.includes(attempt === 1
+        ? t('update.error.sidecar_running') : t('update.installed', { version: '0.1.1' })));
+    }
+  } finally { env.restore(); }
+});
+
 test('the firmware version and confirmation identify the selected backport channel', async () => {
   const env = installDom();
   try {

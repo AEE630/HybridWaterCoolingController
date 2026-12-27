@@ -1,8 +1,9 @@
 #Requires -Version 7.0
 [CmdletBinding()]
 param(
-    [ValidateSet('Software', 'Firmware', 'Both')]
+    [ValidateSet('Software', 'Firmware', 'Both', 'Sidecar')]
     [string]$Component = 'Both',
+    [switch]$IncludeSidecar,
     [Parameter(Mandatory)]
     [ValidatePattern('^release-\d{4}\.\d{2}\.\d{2}\.[1-9]\d*$')]
     [string]$ReleaseTag,
@@ -79,7 +80,14 @@ try {
         '--no-fund', '--no-package-lock', '@tauri-apps/cli@2.13.0')
     $tauriCli = Join-Path $scratch 'node_modules/@tauri-apps/cli/tauri.js'
 
-    if ($Component -ne 'Firmware') {
+    if ($Component -eq 'Sidecar' -or $IncludeSidecar) {
+        Invoke-ReleaseTool 'python' @('-B', "$repo/tools/sidecar.py", 'build', $release)
+        $project = [xml](Get-Content "$hostRoot/sidecar-lhm/sidecar-lhm.csproj" -Raw)
+        $sidecarVersion = $project.Project.PropertyGroup.Version
+        Invoke-ReleaseSignature $sidecarVersion "$release/Clearflow-LHM_${sidecarVersion}_win-x64.zip"
+    }
+
+    if ($Component -in 'Software','Both') {
         $SoftwareVersion = (Get-Content -LiteralPath "$gui/tauri.conf.json" -Raw | ConvertFrom-Json).version
         $workspace = Get-Content -LiteralPath "$hostRoot/Cargo.toml" -Raw
         if ($workspace -notmatch '(?m)^version\s*=\s*"([^"]+)"' -or $Matches[1] -ne $SoftwareVersion) {
@@ -143,7 +151,7 @@ try {
         } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath "$release/latest.json" -Encoding utf8NoBOM
     }
 
-    if ($Component -ne 'Software') {
+    if ($Component -in 'Firmware','Both') {
         if ($env:PLATFORMIO_BUILD_FLAGS) {
             throw 'Clear PLATFORMIO_BUILD_FLAGS to build the selected firmware profile.'
         }

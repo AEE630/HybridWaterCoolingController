@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { test } from 'node:test';
 import { promisify } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import { prepare, seal, verifyDirectory, releases, readIndex } from './release.mjs';
 
 const minisign = process.env.OTA_MINISIGN || 'minisign';
@@ -118,6 +119,52 @@ test('signed batches keep unchanged channels pinned to original assets', async t
   envelope.payload = envelope.payload.replace('1.0.0', '9.9.9');
   await writeFile(prior, JSON.stringify(envelope));
   await assert.rejects(readIndex(prior, key.publicKey), /Signature/);
+});
+
+test('standalone signed x64 monitor preserves older clients and can be installed independently', async t => {
+  const root = await sandbox(t);
+  const key = await createKey(root);
+  const base = fileURLToPath(new URL('../../', import.meta.url));
+  const initial = join(root, 'initial');
+  const previous = join(root, 'previous');
+  await createRelease(initial, key.privateKey, '1.0.0', '1.1.0', 'existing');
+  const before = await finish(initial, previous, key, tag);
+  const input = join(root, 'monitor');
+  const output = join(root, 'assets');
+  const prior = join(previous, 'ota.json');
+  const next = 'release-2026.12.27.1';
+  await exec('python', ['-B', 'tools/sidecar.py', 'build', input], { cwd: base });
+  const [name] = await readdir(input);
+  const [, version] = /^Clearflow-LHM_([0-9.]+)_win-x64\.zip$/.exec(name);
+  await sign(input, name, '9.99.999', key.privateKey);
+  await assert.rejects(prepare(input, output, next, key.publicKey, prior), /signed version/);
+  await sign(input, name, version, key.privateKey);
+  await prepare(input, output, next, key.publicKey, prior);
+  await exec('python', ['-B', 'tools/distribution.py', '--assets', output], { cwd: base });
+  await sign(input, 'index.payload', '1.0.0', key.privateKey);
+  await seal(input, output);
+  await sign(output, 'SHA256SUMS.txt', '1.0.0', key.privateKey);
+  const index = await verifyDirectory(output, next, key.publicKey, prior);
+  assert.deepEqual(index.channels.software, before.channels.software);
+  assert.deepEqual(index.channels['provisional-panel'], before.channels['provisional-panel']);
+  assert.equal(index.channels.sidecar.version, version);
+  assert.equal(index.channels.sidecar.tag, next);
+  if (process.platform === 'win32') {
+    const { stdout } = await exec('cargo', ['test', '--locked', '-p', 'bypass-gui', '--bin', 'bypass-gui',
+      'signed_sidecar_install', '--', '--ignored'], {
+      cwd: join(base, 'software/host-bypass-rev2'),
+      env: { ...process.env, HWCC_TEST_ASSETS: output, HWCC_TEST_PUBLIC_KEY: key.publicKey },
+    });
+    assert.match(stdout, /signed_sidecar_install .* ok/);
+  }
+  const last = join(root, 'last');
+  const firmware = join(root, 'firmware');
+  await mkdir(firmware);
+  await createFirmware(firmware, key.privateKey, '1.2.0', 'new firmware');
+  const after = await finish(firmware, last, key, 'release-2026.12.27.2', join(output, 'ota.json'));
+  assert.deepEqual(after.channels.sidecar, index.channels.sidecar);
+  await writeFile(join(output, name), 'tampered');
+  await assert.rejects(verifyDirectory(output, next, key.publicKey, prior), /Signature/);
 });
 
 test('isolates all six board variants and rejects profile or image identity mismatch', async t => {

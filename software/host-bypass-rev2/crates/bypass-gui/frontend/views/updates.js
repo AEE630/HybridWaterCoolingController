@@ -5,7 +5,7 @@ import { hasKey, t } from '../i18n/index.js';
 import { createCard } from './components.js';
 import { h, setHidden, setText, setTone } from './dom.js';
 
-const kinds = ['software', 'firmware'];
+const kinds = ['software', 'firmware', 'sidecar'];
 
 function firmwareContextChanged(pending, current) {
   return pending.stale || !contextMatches(pending.context, boardRequestContext(current)) ||
@@ -140,8 +140,10 @@ export function createUpdatesView(commands, needsSave, board = null) {
     const busy = Boolean(active);
     for (const [kind, row] of rows) {
       const current = row.current || (kind === 'software' && status?.software_version);
-      const installing = kind === 'firmware' || status?.software_installable;
-      const version = current ? t('update.version', { version: current }) : t('update.unknown');
+      const installing = kind !== 'software' || status?.software_installable;
+      const absent = kind === 'sidecar' && row.current === '';
+      const version = current ? t('update.version', { version: current })
+        : t(absent ? 'update.notInstalled' : 'update.unknown');
       const variantKey = 'update.variant.' + row.variant;
       const name = hasKey(variantKey) ? t(variantKey) : row.name;
       setText(row.version, name === row.name ? version : version + ' · ' + name);
@@ -228,6 +230,7 @@ export function createUpdatesView(commands, needsSave, board = null) {
       active = null;
     }
     if (!response.ok) {
+      if (kind === 'sidecar') row.available = null;
       setText(row.message, errorText(response.error));
       setTone(row.message, 'danger');
     } else if (installing) {

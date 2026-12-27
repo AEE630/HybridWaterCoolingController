@@ -43,6 +43,13 @@
       "windows": true
     },
     {
+      "name": "arbitrary",
+      "version": "1.5.0",
+      "license": "MIT OR Apache-2.0",
+      "sha256": "3bc62ac97cc33321f50863d514c3bc38a453947a8f9e781137e47c7401020aed",
+      "windows": false
+    },
+    {
       "name": "atk",
       "version": "0.18.2",
       "license": "MIT",
@@ -426,6 +433,13 @@
       "license": "MIT OR Apache-2.0",
       "sha256": "9e9de72ce2ad1f90dc62fa25f0f430ef85eb4b0d8fa0be4f30373bc40a21d28e",
       "windows": true
+    },
+    {
+      "name": "derive_arbitrary",
+      "version": "1.5.0",
+      "license": "MIT OR Apache-2.0",
+      "sha256": "1b034bd7d5f032402a2479444dcc6f74e36a03f31854d41680fb240ef682a1ac",
+      "windows": false
     },
     {
       "name": "derive_more",
@@ -3179,6 +3193,13 @@
       "windows": true
     },
     {
+      "name": "zip",
+      "version": "4.6.1",
+      "license": "MIT",
+      "sha256": "caa8cd6af31c3b31c6631b8f483848b91589021b28fffe50adada48d4f4d2ed1",
+      "windows": true
+    },
+    {
       "name": "zlib-rs",
       "version": "0.6.8",
       "license": "Zlib",
@@ -3200,7 +3221,8 @@
       "license": "MPL-2.0",
       "contentHash": "LbEc4w0oZ7w4p6+8OjPZgwsJW470aQRuYZgZ9aMN2PW9R79pW3OnZQ32AVVx/21rstX9mKbXaOLWpSAxoANYxQ==",
       "source": "https://github.com/Blacktempel/BlackSharp/tree/c70b735c6cec123ee8a046ac4a0bc6c606f52cf0",
-      "copyright": "Florian K."
+      "copyright": "Florian K.",
+      "sourceTreeSha256": "a46203d874139257fddb77b9cb0be82c6785ea434286e801b4d3093e64113537"
     },
     {
       "name": "DiskInfoToolkit",
@@ -3208,7 +3230,8 @@
       "license": "MPL-2.0",
       "contentHash": "vN46svt1hQDkm269p6CzfwDpb/fbyp8oNQuePcvjNSryPLfsxIJZU8amEhir+x5bsKd0ymOXTySzPwFO8o0dpw==",
       "source": "https://github.com/Blacktempel/DiskInfoToolkit/tree/25319eae5781e75bcf141e844ceab2afe94d40ea",
-      "copyright": "Florian K."
+      "copyright": "Florian K.",
+      "sourceTreeSha256": "6d113cf4759c822f13dd2c6a93f9c4efd2cac24fc448dc68284fd23310ecd57e"
     },
     {
       "name": "HidSharp",
@@ -3223,7 +3246,8 @@
       "license": "MPL-2.0",
       "contentHash": "W4hQ5Ja51/1cEDZnh9kG5UHFBwjjY2+oIpSUhSsgeYXKRKezrkw3sEFrhQkrOuo53xkXyfWV8ZErMqQuGqWIMQ==",
       "source": "https://github.com/LibreHardwareMonitor/LibreHardwareMonitor/tree/3d331e3370efb858411f19511373eff65a218701",
-      "copyright": "LibreHardwareMonitor"
+      "copyright": "LibreHardwareMonitor",
+      "sourceTreeSha256": "18e5a74c879a430518610d29cd862819368bf6202a4092faea1abba09844e766"
     },
     {
       "name": "Mono.Posix.NETStandard",
@@ -3239,7 +3263,8 @@
       "license": "MPL-2.0",
       "contentHash": "pqIwn/HqXFnW4FVKybq6gZh3YK14OOLGWkgZzDdewjAInCOu86EO2L+FCQo8j1/v1sKwv+vgX5pnehxyrlJYJw==",
       "source": "https://github.com/Blacktempel/RAMSPDToolkit/tree/3b47b960e0830fef344624ad5e389675d5f0a1ce",
-      "copyright": "Florian K."
+      "copyright": "Florian K.",
+      "sourceTreeSha256": "9917ebb6d224c07d9a393581fa30429866f1cfeea0f86f9c8e8c4da0e04afb84"
     },
     {
       "name": "System.CodeDom",
@@ -3445,7 +3470,8 @@
       "version": "0.2.2",
       "license": "LGPL-2.1-or-later AND 0BSD",
       "scope": "Embedded in LibreHardwareMonitorLib",
-      "source": "https://github.com/namazso/PawnIO.Modules/tree/e12a858d952461ee2e919897cacbff7f905fe370"
+      "source": "https://github.com/namazso/PawnIO.Modules/tree/e12a858d952461ee2e919897cacbff7f905fe370",
+      "sourceTreeSha256": "9b1f4d77759362d349c15f46bbd766fbae7054c96d5201c5b6856c92ed795db3"
     },
     {
       "name": "pci.ids",
@@ -3503,5 +3529,19 @@
       "scope": "RP2040",
       "source": "https://github.com/earlephilhower/pico-quick-toolchain/releases/tag/5.0.0"
     }
-  ]
+  ],
+  "sidecarWinX64": {
+    "BlackSharp.Core.dll": "98972909c6303a4d4cbab3194839599f9e62bc2b921aea9ed91e3dd46e06237c",
+    "DiskInfoToolkit.dll": "f709a8c80eb7679b971aaa4cafef5b11045c13f765d4443756427f3169138edd",
+    "HidSharp.dll": "79f2bc8ddff102e6dbede84b2c211a3aea2ed675bf762fa0f02ecb65f61ee812",
+    "LibreHardwareMonitorLib.dll": "c2274f91322207ee86c344c76e791e7fdf6507ace95546ade2c5df3abe274246",
+    "Mono.Posix.NETStandard.dll": "be0215d90462adbae5f03d6e5c3a969c9842a866b013df7a395769c5c352fa7e",
+    "MonoPosixHelper.dll": "a57141b26d6ea3326b165bdcb15ca2bcd34737370f52358e12ffc8df41b92c62",
+    "RAMSPDToolkit-NDD.dll": "04840b4479941dcef17c73ecf66827aeb717f0e90f904552da6ae517264378ca",
+    "System.CodeDom.dll": "2211f23bde4ecf88b9ab58ed2cab76c8d88e59e99eb3ed77231f34577f1b6d95",
+    "System.IO.Ports.dll": "d494c8f12cdafa16005a0e6e21375644102ab45926982fa50d858e65579a67f6",
+    "System.Management.dll": "5159d5639053c4f1fdb75195bb5af3351a69a6fe086bacb2837fcfe626312162",
+    "System.Threading.AccessControl.dll": "63f2228e1a7b6be9adfd74e9030d7c8b02606ae9894524fe6650df15bc2c43e0",
+    "libMonoPosixHelper.dll": "b16f77c155a36559a44da32e17e0bf63d899db0bb48c6590bc8eba7bb0ff87a8"
+  }
 }

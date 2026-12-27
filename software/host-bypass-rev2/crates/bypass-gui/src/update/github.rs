@@ -92,6 +92,10 @@ pub(super) fn public_key(app: &AppHandle) -> Result<&str, String> {
 }
 
 pub(super) fn verify(data: &[u8], signature: &[u8], key: &str) -> Result<(), String> {
+    verified_comment(data, signature, key).map(|_| ())
+}
+
+pub(super) fn verified_comment(data: &[u8], signature: &[u8], key: &str) -> Result<String, String> {
     let decode = |bytes: &[u8]| -> Result<String, String> {
         let encoded = std::str::from_utf8(bytes).map_err(|e| e.to_string())?;
         String::from_utf8(STANDARD.decode(encoded.trim()).map_err(|e| e.to_string())?)
@@ -101,7 +105,8 @@ pub(super) fn verify(data: &[u8], signature: &[u8], key: &str) -> Result<(), Str
     let signature = Signature::decode(&decode(signature)?).map_err(|e| e.to_string())?;
     public_key
         .verify(data, &signature, false)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(signature.trusted_comment().to_owned())
 }
 
 fn parse(data: &[u8], key: &str) -> Result<Index, String> {
@@ -139,11 +144,15 @@ pub(super) async fn lookup(app: &AppHandle, channel: &str) -> Result<Entry, Stri
         return Err("update_github_unavailable".into());
     }
     let bytes = read_limited(response, 32768, INVALID, |_, _| {}).await?;
-    parse(&bytes, key)?.channels.remove(channel).ok_or_else(|| {
-        if channel == "software" {
-            "software_channel_unavailable".into()
-        } else {
-            "firmware_channel_unavailable".into()
+    select(&bytes, key, channel)
+}
+
+pub(super) fn select(bytes: &[u8], key: &str, channel: &str) -> Result<Entry, String> {
+    parse(bytes, key)?.channels.remove(channel).ok_or_else(|| {
+        match channel {
+            "software" => "software_channel_unavailable".into(),
+            "sidecar" => "sidecar_channel_unavailable".into(),
+            _ => "firmware_channel_unavailable".into(),
         }
     })
 }

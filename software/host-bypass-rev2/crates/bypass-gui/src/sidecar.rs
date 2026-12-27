@@ -64,6 +64,23 @@ pub async fn start_sidecar(
 }
 
 impl Launcher {
+    // Hold the same lock as explicit launch and login startup during a directory swap.
+    // Also account for a server started manually, or by an earlier host instance.
+    pub(crate) fn while_stopped(&self, install: impl FnOnce() -> Result<(), String>) -> Result<(), String> {
+        const BUSY: &str = "sidecar_running";
+        let child = self.0.try_lock().map_err(|_| BUSY)?;
+        if let Some(process) = child.as_ref() {
+            if !exited(process, 0).map_err(|_| BUSY)? {
+                return Err(BUSY.into());
+            }
+        }
+        let path = pipe_path(&PipeSourceProbe::configured_pipe_name()).ok_or(BUSY)?;
+        if pipe_exists(&path).map_err(|_| BUSY)? {
+            return Err(BUSY.into());
+        }
+        install()
+    }
+
     pub(crate) fn start_configured(&self) -> LaunchResult {
         let pipe_name = PipeSourceProbe::configured_pipe_name();
         let exe = sidecar_executable();

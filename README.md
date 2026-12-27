@@ -12,7 +12,7 @@
 | --- | --- |
 | 已有控制器，使用 Windows 监控与调节 | 从 Releases 下载澄流 x64 安装包 |
 | 首次刷写或手动恢复控制器 | 选择与 PCB、面板和输出许可完全匹配的 UF2 |
-| 需要读取 PC 的 CPU、GPU 传感器 | 从源码单独构建可选的 .NET 侧车 |
+| 需要读取 PC 的 CPU、GPU 传感器 | 安装可选的 LHM 侧车，或从源码自行构建 |
 | 修改、重建或核对某个版本 | 取得实际下载链接对应标签的源码和同批次的 `ThirdPartySources.zip` |
 
 若尚无正式 Release，可先按下方构建说明验证源码。硬件目录仅作预留，后续补充 PCB 与接线资料。
@@ -27,9 +27,11 @@
 | V2 | `headless` · 2 | `rp2040_v2_headless` | 无面板 |
 | V2 | `display-only` · 3 | `rp2040_v2_display_only` | 仅显示 |
 | V2 | `panel-dma` · 4 | `rp2040_v2_panel_dma` | DMA 显示实验版 |
-| 旧板适配 | `v1backport` · 5 | `rp2040_v1backport` | 旧 PCB 上的 v2 协议联调 |
+| 旧板适配 | `v1backport` · 5 | `rp2040_v1backport` | 无面板，使用 v2 协议，允许实际输出 |
 | 旧板适配 | `v1backport-usb-recovery` · 6 | `rp2040_v1backport_usb_recovery` | USB 恢复实验版 |
 | 旧板原版 | 无在线通道 | `rp2040_bypass` | 原有串口协议与维护工具 |
+
+**旧板适配版（无面板）** 使用 `confirmed-v1backport` 通道，适用于 MCP3204 和地址为 `0x40` 的 INA219 旧板小改版，默认使用 GP24 检测 USB 供电。首次给空白板上电会自动初始化并试转双泵和风扇。请先核实引脚、水路、独立供电和 USB 检测电路。新板无面板版（变体 2）使用不同的硬件配置，不能混刷。旧板原版和未登记变体 0 需要通过物理 BOOTSEL 迁移。
 
 V2 使用四颗 DS18B20 测温，支持板端自动控制、手动控制、过流保护和停机状态保存。旧板原版使用不同的协议和控制方式。PCB 和硬件资料待补充，当前引脚与板级选项见 [V2 板型](firmware/rp2040-v2/include/boards/pico_v2.h)、[旧板适配](firmware/rp2040-v1backport/include/boards/pico_v1backport.h) 和 [旧板原版](firmware/rp2040-bypass/include/pins.h)。
 
@@ -38,15 +40,24 @@ V2 使用四颗 DS18B20 测温，支持板端自动控制、手动控制、过�
 1. 在 Releases 下载 `Clearflow_<版本>_x64-setup.exe`，在 Windows x64 安装，并确保 WebView2 可用。程序目录需允许写入配置和日志。
 2. 若设备需要首次刷写，先停机并确认负载安全。按住 BOOTSEL 连接 USB，将匹配的 UF2 复制到对应 RP2040 的启动盘，等待设备重启。早于 0.2.1、无法报告变体的固件及变体切换需手动刷写。
 3. 打开澄流，连接对应串口，先核对只读遥测、设备身份、固件版本、变体和输出许可。检查传感器和保护状态之后再启动控制。更新、断电或重连后重新核对运行状态。
-4. 需要 PC 硬件监测时，安装 .NET 8，将完整的 `sidecar-lhm/` 发布目录放在主程序旁，从数据页启动并按 Windows 提示授权。首发安装包不包含侧车、.NET 运行时或 PawnIO 驱动。硬件访问可能需要管理员权限和兼容驱动。缺少传感器读数时，先检查设备与驱动支持，勿关闭系统安全保护。
+4. 需要 PC 硬件监测时，安装 .NET 8，将完整的 `sidecar-lhm/` 发布目录放在主程序旁，从数据页启动并按 Windows 提示授权。主程序安装包不包含侧车、.NET 运行时或 PawnIO 驱动。硬件访问可能需要管理员权限和兼容驱动。缺少传感器读数时，先检查设备与驱动支持，勿关闭系统安全保护。
 
 ## 在线更新
 
-在「设置 → 设备维护 → 软件与固件更新」分别检查上位机和固件。检查不会自动安装。首次从便携版或旧更新渠道迁移时，请手动安装 GitHub 发布的 Windows 安装包。
+在「设置 → 设备维护 → 软件与固件更新」分别检查上位机、固件和可选的 LHM 侧车。检查不会自动安装。首次从便携版或旧更新渠道迁移时，请手动安装 GitHub 发布的 Windows 安装包。
 
-- 正式版只从本仓库的 GitHub Releases 获取签名索引。上位机与固件独立升版，固件按输出许可和变体隔离。试用版不自动推送。
+- 正式版只从本仓库的 GitHub Releases 获取签名索引。上位机、侧车与固件独立升版，固件按输出许可和变体隔离。试用版不自动推送。
 - 更新应用前结束测试、保存设置并断开串口。更新固件前确认全停，保持供电和 USB 连接。重连后核对版本、身份及停机状态，再手动恢复冷却。
 - 若网络不可用，请稍后重试或通过上方版本链接下载。签名、摘要或设备配置不匹配时请停止操作。不要通过更改文件名跨变体刷写。
+
+### LHM 侧车安装与恢复
+
+1. 先安装 .NET 8 x64 运行时。结束控制和测试、断开串口并退出侧车。在「软件与固件更新」中找到「LHM 硬件监测侧车」，检查并确认安装。没有这个入口的旧版澄流可手动安装。未发布该通道时可从下方源码构建。
+2. 手动安装时从发布说明下载 `Clearflow-LHM_<版本>_win-x64.zip`，按该附件所属标签核实签名及摘要。先备份并移走原目录，再把 ZIP 内完整的 `sidecar-lhm/` 放到 `bypass-gui.exe` 旁。不要混合新旧 DLL。自建目录和通过 `BYPASS_SIDECAR_EXE` 指定的路径请自行维护。
+3. 在线安装会检查签名、版本、平台和文件摘要，保留原目录在主程序旁的 `sidecar-backup-*/sidecar-lhm/` 下。更新不会启动侧车或安装驱动。需要恢复时，关闭程序，保留失败目录，将本次备份的完整目录移回原位再核对。确认运行正常后可自行删除旧备份。
+4. 从「数据」页手动启动侧车。仅信任由本人或管理员维护的程序目录，确认文件来源后再同意提权。需要驱动的传感器请参阅 [PawnIO](https://pawnio.eu/)，无需关闭平台安全设置。
+
+侧车的 `sidecar` 通道独立保留原批次链接。该批次的 `ThirdPartySources.zip` 包含四个 MPL 库与 PawnIO.Modules 的对应源码、`sidecar/BUILD.txt` 和重建验证脚本。侧车中内嵌的 PawnIO 模块适用 LGPL 2.1 或更新版本，许可见 [LGPL-2.1](licenses/LGPL-2.1.txt)。
 
 ## 卸载与恢复
 
@@ -66,7 +77,7 @@ V2 使用四颗 DS18B20 测温，支持板端自动控制、手动控制、过�
 
 配置、日志、诊断和标定的默认根目录为程序目录，可由 `BYPASS_AUTO_CONFIG_DIR` 或 `BYPASS_FEED_CONFIG_DIR` 改变。正式版应用本地数据目录通常为 `%LOCALAPPDATA%\com.bypass.host.production`。退出程序后可按需删除这些文件及该应用的 WebView2 数据，删除前请确认已备份所需预设。除上述轮换策略外，保留的本地文件可由用户自行清理。清理 PC 文件不会清除设备上的数据。
 
-主动检查或安装更新时，程序向 GitHub 及其附件服务请求版本索引、对应通道的清单和下载文件。网络服务会接收 IP 地址、请求路径和请求头等信息，路径可能反映软件版本、固件变体及输出配置。更新请求无需发送设备序列号、温度记录或诊断包。无需联网更新时可跳过此功能。安装程序在缺少 WebView2 时可能从微软下载安装引导程序，运行时还受系统与微软的服务设置影响。参见 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) 和 [Microsoft 隐私声明](https://privacy.microsoft.com/privacystatement)。
+主动检查或安装更新时，程序向 GitHub 及其附件服务请求版本索引、对应通道的清单和下载文件。网络服务会接收 IP 地址、请求路径和请求头等信息，路径可能反映软件或侧车版本、固件变体及输出配置。更新请求无需发送设备序列号、温度记录或诊断包。无需联网更新时可跳过此功能。安装程序在缺少 WebView2 时可能从微软下载安装引导程序，运行时还受系统与微软的服务设置影响。参见 [GitHub 隐私声明](https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement) 和 [Microsoft 隐私声明](https://privacy.microsoft.com/privacystatement)。
 
 公开 Issue 对所有人可见。分享诊断材料前请检查原始通信帧、硬件标识、用户名、路径与时间记录。隐私问题可通过项目主页联系维护者，请勿在公开反馈中粘贴未经处理的日志。
 
@@ -92,7 +103,7 @@ pio run -d firmware/rp2040-v2 -e rp2040_v2
 Push-Location software/host-bypass-rev2
 cargo build --locked --release -p bypass-gui
 dotnet restore sidecar-lhm/sidecar-lhm.csproj --locked-mode
-dotnet publish sidecar-lhm/sidecar-lhm.csproj -c Release -o target/release/sidecar-lhm
+dotnet publish sidecar-lhm/sidecar-lhm.csproj -c Release -r win-x64 --self-contained false -o target/release/sidecar-lhm
 Pop-Location
 
 # 运行上位机、固件、模拟器和串口联调测试
@@ -109,7 +120,7 @@ Copyright (c) Clearflow contributors
 
 ### Code signing policy
 
-首发使用项目自己的更新签名。Windows 安装包尚未使用 Authenticode 发布者证书，系统可能显示未知发布者。项目维护者 [AEE630](https://github.com/AEE630) 负责审核公开源码和批准发布。发布批次的 `SHA256SUMS.txt` 可用于核对文件完整性，签名验证还需使用可信来源提供的公钥。
+上位机和侧车更新使用项目自己的签名。Windows 安装包和侧车尚未使用 Authenticode 发布者证书，系统可能显示未知发布者。项目维护者 [AEE630](https://github.com/AEE630) 负责审核公开源码和批准发布。发布批次的 `SHA256SUMS.txt` 可用于核对文件完整性，签名验证还需使用可信来源提供的公钥。
 
 项目自有代码使用 [GNU AGPL v3.0](LICENSE)。依赖项及其资源保留各自的许可证和署名。上位机使用 Tauri 和 Rust 生态组件，硬件监测使用 LibreHardwareMonitorLib，固件使用 Arduino-Pico 和 PlatformIO。
 

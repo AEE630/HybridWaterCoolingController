@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs';
 import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { variantIds, verifyFirmwareImage } from './firmware-image.mjs';
 
@@ -115,6 +116,25 @@ async function inspectSoftware(input, name, key, minisign, base) {
   return { channel: 'software', version: release.version, payload: installer, metadata: [manifest, signature] };
 }
 
+async function inspectSidecar(input, name, key, minisign, checkSources) {
+  const match = /^Clearflow-LHM_([0-9.]+)_win-x64\.zip$/.exec(name);
+  if (!match) throw new Error('Invalid sidecar package name.');
+  const version = match[1];
+  versionParts(version);
+  const payload = await file(input, name);
+  if (payload.entry.size > 32 * 1024 * 1024) throw new Error('Sidecar exceeds 32 MiB.');
+  const signature = await file(input, name + '.sig');
+  const verified = await verifySignature(payload, signature, key, minisign);
+  const fields = verified.comment.replace(/^trusted comment: /, '').split('\t');
+  const versions = fields.filter(field => field.startsWith('version:'));
+  if (versions.length !== 1 || versions[0] !== 'version:' + version) throw new Error('Sidecar signed version mismatch.');
+  const script = fileURLToPath(new URL('../sidecar.py', import.meta.url));
+  const args = ['-B', script, 'verify', payload.path, version];
+  if (checkSources) args.push('--sources', join(input, 'ThirdPartySources.zip'));
+  await exec('python', args, { windowsHide: true, timeout: 60_000 });
+  return { channel: 'sidecar', version, payload, metadata: [signature] };
+}
+
 async function inspectFirmware(input, name, key, minisign, profile, variant) {
   const manifest = await file(input, name);
   const signature = await file(input, name + '.sig');
@@ -141,6 +161,10 @@ export function validateTag(tag) {
 
 export function assetNames(channel, version) {
   versionParts(version);
+  if (channel === 'sidecar') {
+    const name = 'Clearflow-LHM_' + version + '_win-x64.zip';
+    return [name, name + '.sig'];
+  }
   if (channel === 'software') {
     const installer = 'Clearflow_' + version + '_x64-setup.exe';
     return [installer, 'latest.json', installer + '.sig'];
@@ -183,12 +207,15 @@ export async function readIndex(path, publicKey) {
   return index;
 }
 
-async function inspect(input, tag, publicKey) {
+async function inspect(input, tag, publicKey, checkSources = false) {
   validateTag(tag);
   const names = await readdir(input);
   const base = releases + 'download/' + tag + '/';
   return withKey(publicKey, async (key, minisign) => {
     const items = [];
+    const monitors = names.filter(name => name.startsWith('Clearflow-LHM_') && !name.endsWith('.sig'));
+    if (monitors.length > 1) throw new Error('Multiple sidecar packages.');
+    if (monitors.length) items.push(await inspectSidecar(input, monitors[0], key, minisign, checkSources));
     if (names.includes('latest.json')) {
       items.push(await inspectSoftware(input, 'latest.json', key, minisign, base));
     }
@@ -244,7 +271,7 @@ export async function verifyDirectory(output, tag, publicKey, previousPath) {
   const previous = previousPath ? await readIndex(previousPath, publicKey) : null;
   const expected = new Set(['ThirdPartySources.zip', 'ota.json', 'SHA256SUMS.txt', 'SHA256SUMS.txt.sig']);
   const updated = new Set();
-  for (const item of await inspect(output, tag, publicKey)) {
+  for (const item of await inspect(output, tag, publicKey, true)) {
     const entry = index.channels[item.channel];
     if (entry?.tag !== tag || entry.version !== item.version || entry.sha256 !== item.payload.entry.digest) {
       throw new Error('Index mismatch: ' + item.channel);
