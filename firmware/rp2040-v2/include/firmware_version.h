@@ -3,7 +3,7 @@
 
 #define V2_FIRMWARE_MAJOR 0u
 #define V2_FIRMWARE_MINOR 2u
-#define V2_FIRMWARE_PATCH 1u
+#define V2_FIRMWARE_PATCH 2u
 
 #include "boards/pico_v2.h"
 #include "config.h"
