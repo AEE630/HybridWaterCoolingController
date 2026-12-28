@@ -8,6 +8,10 @@
  * with independent permission to drive the physical actuators. */
 #define START_OBSERVE_MS 5000u
 #define CHANNEL_SPINUP_MS 2000u
+#define START_SPACING_MS 2000u
+/* 20 steps from full duty to zero in two seconds. */
+#define STOP_STEP_MS 100u
+#define STOP_STEP_DUTY 5u
 #define PUMP_SPINUP_MS 3000u
 #define SPIN_WINDOW_MS 200u
 /* Provisional load steps, in mA above the pre-enable total. Verify on each
@@ -207,6 +211,8 @@ static void cut_power(controller_v2_t *c)
 {
     static const v2_output_t off;
     drive(c, &off);
+    c->ramping_off = 0;
+    c->stopping = false;
     c->status.pump_loop = V2_LOOP_OFF;
     c->status.fan_loop = V2_LOOP_OFF;
     c->cooling_exiting = false;
@@ -325,7 +331,8 @@ static uint64_t standby_build(void)
 
 static bool park(controller_v2_t *c, uint8_t flags)
 {
-    /* A single scratch write precedes the hardware cut. Flash always follows it. */
+    /* A trip during an operator stop must retain both reasons. */
+    if (c->stopping && c->power.state != POWER_PREPARED) flags |= V2_RECORD_STOPPED;
     if (c->ops.mark_stop) c->ops.mark_stop(flags);
     cut_power(c);
     c->launched = false;
@@ -494,10 +501,15 @@ static int32_t safety_temperature(const controller_v2_t *c, unsigned index)
     return raw > calibrated ? raw : calibrated;
 }
 
+static bool control_available(const controller_v2_t *c)
+{
+    return !c->stopping && c->status.output_state == V2_OUTPUT_RUNNING;
+}
+
 static bool fan_cal_safe(const controller_v2_t *c, const v2_fan_cal_spec_t *spec)
 {
     return !c->power.stalled && !c->power.invalid && c->power.state != POWER_PREPARED &&
-        c->status.mode == V2_BOARD_AUTO && c->status.output_state == V2_OUTPUT_RUNNING &&
+        c->status.mode == V2_BOARD_AUTO && control_available(c) &&
         current_safe(c) && !c->cooling && flow_ready(c) && (c->inputs.rpm_valid & FAN_SWITCH) &&
         water_ready(c, 0) && water_ready(c, 1) && safety_temperature(c, 0) < spec->max_water_centi_c &&
         safety_temperature(c, 1) < spec->max_water_centi_c;
@@ -917,12 +929,48 @@ static void limit_cooling_exit(controller_v2_t *c, v2_output_t *target, bool man
     }
 }
 
+/* Only energized channels can coast down. A late poll takes one step,
+ * and repeating the same target cannot advance or restart the timer. */
+static void limit_stop(controller_v2_t *c, v2_output_t *target, bool manual)
+{
+    const v2_output_t *applied = &c->status.applied;
+    for (unsigned i = 0; i < 3; ++i) {
+        const uint8_t bit = (uint8_t)(1u << i);
+        const bool enabled = (target->switches & bit) != 0;
+        const uint8_t previous = applied->duty[i];
+        /* Automatic regulation with the switch on has its own slew limits.
+         * Manual PWM zero ramps while a direct switch-off is immediate. */
+        const bool stop = manual ? enabled && !target->duty[i] : !enabled;
+        if (!manual && !enabled) target->duty[i] = 0;
+        if (!stop || !(applied->switches & bit) || !previous) {
+            c->ramping_off &= (uint8_t)~bit;
+            continue;
+        }
+        if (!(c->ramping_off & bit)) {
+            c->ramping_off |= bit;
+            c->stop_step_ms[i] = c->now_ms;
+        }
+        uint8_t duty = previous;
+        if (c->now_ms - c->stop_step_ms[i] >= STOP_STEP_MS) {
+            c->stop_step_ms[i] = c->now_ms;
+            duty = previous > STOP_STEP_DUTY ? previous - STOP_STEP_DUTY : 0;
+        }
+        if (duty) {
+            target->switches |= bit;
+            target->duty[i] = duty;
+        } else {
+            c->ramping_off &= (uint8_t)~bit;
+            target->duty[i] = 0;
+        }
+    }
+}
+
 static void apply_control(controller_v2_t *c)
 {
     const uint8_t previous_rate_limits = c->status.rate_limits;
     c->status.rate_limits = 0;
     c->status.automatic_feedback_valid = false;
-    if (!c->launched || c->status.output_state != V2_OUTPUT_RUNNING) {
+    if (!c->launched || !control_available(c)) {
         return;
     }
     const bool manual = c->status.mode == V2_LOCAL_MANUAL ||
@@ -953,6 +1001,7 @@ static void apply_control(controller_v2_t *c)
     if (c->cooling_exiting) {
         limit_cooling_exit(c, &target, manual);
     }
+    limit_stop(c, &target, manual);
     /* Last arbitration step, including manual targets and forced cooling. */
     const uint8_t isolated = c->power.stalled | c->power.invalid;
     target.switches &= (uint8_t)~isolated;
@@ -1024,6 +1073,7 @@ v2_result_t v2_power_control(controller_v2_t *c, uint8_t action, uint64_t id,
     v2_power_t *p = &c->power;
     if (revision != c->record.config.revision) return V2_CONFIG_CONFLICT;
     if (!id || action > 1) return V2_BAD_PAYLOAD;
+    if (c->stopping) return V2_STATE_BLOCKED;
     if (!action) {
         if (p->state != POWER_PREPARED || id != p->shutdown_id || !p->high) return V2_STATE_BLOCKED;
         /* Warm reboot: the host matched our ticket without a power interruption. */
@@ -1031,7 +1081,7 @@ v2_result_t v2_power_control(controller_v2_t *c, uint8_t action, uint64_t id,
         return V2_OK;
     }
     if (!p->available || !p->high || c->now_ms - p->edge_ms < 200u ||
-        c->status.output_state != V2_OUTPUT_RUNNING || c->status.mode != mode ||
+        !control_available(c) || c->status.mode != mode ||
         c->grant_id != grant || p->state == POWER_PREPARED) return V2_STATE_BLOCKED;
     v2_revoke(c);
     c->status.mode = V2_BOARD_AUTO;
@@ -1043,6 +1093,34 @@ v2_result_t v2_power_control(controller_v2_t *c, uint8_t action, uint64_t id,
     p->unexpected_loss = false;
     apply_control(c);
     return V2_OK;
+}
+
+static void begin_stop(controller_v2_t *c)
+{
+    if (c->stopping) return;
+    /* A watchdog reset during the ramp must not restart the controller. */
+    if (c->ops.mark_stop) c->ops.mark_stop(V2_RECORD_STOPPED);
+    c->stopping = true;
+    v2_revoke(c);
+    c->status.mode = V2_BOARD_AUTO;
+    c->status.pump_loop = c->status.fan_loop = V2_LOOP_OFF;
+    c->status.automatic_feedback_valid = false;
+    c->status.water_floor_valid = false;
+    c->status.rate_limits = 0;
+}
+
+static bool step_stop(controller_v2_t *c)
+{
+    v2_output_t target = {0};
+    limit_stop(c, &target, false);
+    if (outputs_off(&target)) {
+        if (c->power.state == POWER_PREPARED) c->power.state = POWER_STANDBY;
+        const bool saved = park(c, V2_RECORD_STOPPED);
+        if (!saved) c->power.stop_reason = STOP_STORAGE;
+        return saved;
+    }
+    if (memcmp(&target, &c->status.applied, sizeof(target)) != 0) drive(c, &target);
+    return true;
 }
 
 static void power_step(controller_v2_t *c)
@@ -1059,13 +1137,13 @@ static void power_step(controller_v2_t *c)
         p->available = c->inputs.vbus_available;
         p->high = c->inputs.vbus_high;
     }
+    if (c->stopping) return;
     if (p->state == POWER_PREPARED) {
         /* A single poll can cross both deadlines. Expiry wins an exact tie. */
         const uint32_t validity_ms = 120000u, low_ms = 3000u;
         if (p->available && !p->high && c->now_ms - p->edge_ms >= low_ms &&
             p->edge_ms - p->prepared_ms < validity_ms - low_ms) {
-            p->state = POWER_STANDBY;
-            if (!park(c, V2_RECORD_STOPPED)) p->stop_reason = STOP_STORAGE;
+            begin_stop(c);
         } else if (c->now_ms - p->prepared_ms >= validity_ms) {
             p->state = POWER_EXPIRED;
             p->shutdown_id = 0;
@@ -1226,6 +1304,7 @@ static void check_startup(controller_v2_t *c)
     const uint8_t bit = (uint8_t)(1u << channel);
     const uint32_t window = c->inputs.rpm_window_ms;
     const bool isolated = ((p->invalid | p->stalled) & bit) != 0;
+    const bool checking = !isolated && !(p->passed & bit);
     /* Only a pump with safe current may use the extra spin-up time. */
     const bool pump = p->stage == CHECK_PUMP_A || p->stage == CHECK_PUMP_B;
     const uint32_t timeout = pump && safe ? PUMP_SPINUP_MS : CHANNEL_SPINUP_MS;
@@ -1233,12 +1312,12 @@ static void check_startup(controller_v2_t *c)
     if (!safe) {
         p->rpm_windows = 0;
         reset_delta_windows(p, c->now_ms, c->inputs.current.seq);
-    } else if (!isolated && elapsed <= timeout) {
+    } else if (checking && elapsed <= timeout) {
         check_current_window(c, channel);
     }
     /* A first over-limit sample forbids passing, but the latest complete
      * tach window still determines why the motor was isolated. */
-    if (!isolated) {
+    if (checking) {
         const uint32_t interval = window - p->rpm_window_ms;
         /* A delayed poll can close a window that began before this motor was enabled. */
         const uint32_t duration = c->inputs.rpm_window_duration_ms;
@@ -1253,9 +1332,8 @@ static void check_startup(controller_v2_t *c)
             else p->rpm_windows = 0;
             p->current_seq = c->inputs.current.seq;
         }
-    }
-    if (!isolated) {
-        if (p->rpm_windows >= REQUIRED_SAMPLES || p->delta_windows >= REQUIRED_SAMPLES) {
+        /* A deliberate reduction in drive cannot qualify a new motor. */
+        if (!c->stopping && (p->rpm_windows >= REQUIRED_SAMPLES || p->delta_windows >= REQUIRED_SAMPLES)) {
             p->passed |= bit;
         } else {
             if (elapsed < timeout) return;
@@ -1272,15 +1350,18 @@ static void check_startup(controller_v2_t *c)
     if (p->stage == CHECK_PUMP_B && !(p->passed & PUMP_SWITCHES)) {
         p->stop_reason = STOP_NO_PUMP;
         (void)park(c, V2_RECORD_WAIT);
-    } else if (p->stage == CHECK_FAN) {
+    } else if (c->stopping) {
+        return;
+    } else if (p->stage == CHECK_PUMP_B) {
         p->stage = CHECK_FLOW;
-    } else if (safe) {
+    } else if (safe && elapsed >= START_SPACING_MS) {
         const bool just_cut = !isolated && !(p->passed & bit);
         /* A duty change on a healthy pump invalidates the pre-cut baseline.
          * Wait for the first conversion without the isolated load. */
         if ((isolated || (just_cut && !p->baseline_valid)) &&
             c->inputs.current.seq == p->current_seq) return;
-        begin_channel(c, p->stage + 1u, just_cut);
+        /* Stage numbers and channel bits are wire identifiers, not the start order. */
+        begin_channel(c, p->stage == CHECK_PUMP_A ? CHECK_FAN : CHECK_PUMP_B, just_cut);
     }
 }
 
@@ -1309,7 +1390,11 @@ void controller_v2_step(controller_v2_t *c, uint32_t now_ms, const v2_inputs_t *
     power_step(c);
     report_state(c);
     step_fan_calibration(c);
-    if (!c->launched && c->status.output_state == V2_OUTPUT_CHECKING && current_safe(c)) {
+    if (c->stopping) {
+        /* A stop cancels new starts, but cannot defer isolation or a safety trip. */
+        if (c->power.stage >= CHECK_PUMP_A && c->power.stage <= CHECK_FAN) check_startup(c);
+        if (c->stopping) (void)step_stop(c);
+    } else if (!c->launched && c->status.output_state == V2_OUTPUT_CHECKING && current_safe(c)) {
         (void)arm(c);
     } else if (c->launched && c->power.stage != CHECK_COMPLETE) {
         check_startup(c);
@@ -1327,7 +1412,12 @@ void controller_v2_step(controller_v2_t *c, uint32_t now_ms, const v2_inputs_t *
 v2_result_t controller_v2_stop(controller_v2_t *c)
 {
     c->power.state = POWER_NORMAL;
+    c->power.shutdown_id = 0;
     c->power.stop_reason = STOP_OPERATOR;
+    if (c->launched && !outputs_off(&c->status.applied)) {
+        begin_stop(c);
+        return step_stop(c) ? V2_OK : V2_SAVE_FAILED;
+    }
     const uint8_t reasons = c->record.flags & (V2_RECORD_OCP | V2_RECORD_WAIT | V2_RECORD_CURRENT_LOST);
     return park(c, reasons | V2_RECORD_STOPPED) ? V2_OK : V2_SAVE_FAILED;
 }
@@ -1381,7 +1471,7 @@ v2_result_t controller_v2_local_mode(controller_v2_t *c, bool enabled)
         }
         c->status.mode = V2_BOARD_AUTO;
         reset_loops(c);
-    } else if (c->status.output_state != V2_OUTPUT_RUNNING) {
+    } else if (!control_available(c)) {
         return V2_STATE_BLOCKED;
     } else if (c->status.mode != V2_LOCAL_MANUAL) {
         v2_revoke(c);
@@ -1403,7 +1493,7 @@ v2_result_t controller_v2_local_duty(controller_v2_t *c, bool fan, uint8_t duty)
     if (duty > 100) {
         return V2_BAD_PAYLOAD;
     }
-    if (c->status.mode != V2_LOCAL_MANUAL || c->status.output_state != V2_OUTPUT_RUNNING) {
+    if (c->status.mode != V2_LOCAL_MANUAL || !control_available(c)) {
         return V2_STATE_BLOCKED;
     }
     const uint8_t switches = fan ? FAN_SWITCH : PUMP_SWITCHES;
@@ -1426,7 +1516,7 @@ v2_result_t v2_acquire(controller_v2_t *c, uint8_t mode)
     if (mode != V2_HOST_MANUAL && mode != V2_HOST_AUTO) {
         return V2_BAD_PAYLOAD;
     }
-    if (c->status.output_state != V2_OUTPUT_RUNNING || c->status.mode == V2_LOCAL_MANUAL ||
+    if (!control_available(c) || c->status.mode == V2_LOCAL_MANUAL ||
         c->power.state == POWER_PREPARED ||
         (mode == V2_HOST_AUTO && (c->power.stalled || c->power.invalid ||
                                   !flow_ready(c))) ||
@@ -1456,7 +1546,7 @@ v2_result_t v2_targets(controller_v2_t *c, uint32_t grant_id, uint32_t revision,
     if (!grant_id || grant_id != c->grant_id || c->now_ms - c->leased_ms >= V2_LEASE_MS) {
         return V2_WRONG_GRANT;
     }
-    if (c->status.output_state != V2_OUTPUT_RUNNING || !current_valid(c)) {
+    if (!control_available(c) || !current_valid(c)) {
         return V2_STATE_BLOCKED;
     }
     if (revision != c->record.config.revision) {
@@ -1512,7 +1602,7 @@ v2_result_t v2_set_tuning(controller_v2_t *c, uint8_t action, uint32_t revision,
             settings->fan_start_duty != saved->fan_start_duty || settings->fan_fault_duty != saved->fan_fault_duty ||
             settings->fan_retries != saved->fan_retries || settings->fan_spinup_ms != saved->fan_spinup_ms ||
             settings->fan_retry_ms != saved->fan_retry_ms) return V2_STATE_BLOCKED;
-        if (c->status.mode != V2_BOARD_AUTO || c->status.output_state != V2_OUTPUT_RUNNING ||
+        if (c->status.mode != V2_BOARD_AUTO || !control_available(c) ||
             c->power.state == POWER_PREPARED || c->cooling || c->temperature_calibration.collecting) return V2_STATE_BLOCKED;
         uint8_t before[V2_TUNING_SIZE], proposed[V2_TUNING_SIZE];
         v2_tuning_encode(controller_v2_tuning(c), before);

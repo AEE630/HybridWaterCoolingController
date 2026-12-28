@@ -66,9 +66,10 @@ void test_startup_excludes_tach_window_spanning_pump_enable(void)
         if (t == 202) TEST_ASSERT_EQUAL_UINT(148, inputs.rpm[0]);
         inputs.current = (v2_current_t){.seq = i + 1, .raw_ma = 350, .quality = V2_VALID};
         controller_v2_step(&board, now, &inputs);
-        if (t == 402) TEST_ASSERT_EQUAL_UINT(1, board.status.applied.switches);
+        if (t == 402) TEST_ASSERT_EQUAL_UINT(0, board.power.passed);
     }
-    TEST_ASSERT_EQUAL_UINT(3, board.status.applied.switches);
+    TEST_ASSERT_EQUAL_UINT(1, board.power.passed);
+    TEST_ASSERT_EQUAL_UINT(1, board.status.applied.switches);
 }
 
 void test_snapshot_publishes_tach_before_startup_deadline(void)

@@ -541,7 +541,7 @@ static void test_dense_meter_counts_four_ms_pulses_and_refuses_aliased_feedback(
     controller_v2_init(&board, &ops, 1, true, &ready.record, false);
     v2_inputs_t inputs = {.current = {.quality = V2_VALID, .raw_ma = 350}};
     uint32_t edge_us = 0;
-    for (uint32_t now_ms = 200; now_ms <= 4000; now_ms += FLOW_WINDOW_MIN_MS) {
+    for (uint32_t now_ms = 200; now_ms <= 6000; now_ms += FLOW_WINDOW_MIN_MS) {
         for (; edge_us <= now_ms * 1000u; edge_us += 4000) flow_trace_edge(&trace, edge_us);
         inputs.flow = flow_trace_publish(&trace, now_ms);
         TEST_ASSERT_EQUAL_UINT8(V2_VALID, inputs.flow.quality);
@@ -553,21 +553,21 @@ static void test_dense_meter_counts_four_ms_pulses_and_refuses_aliased_feedback(
         inputs.rpm[0] = inputs.rpm[1] = inputs.rpm[2] = 1800;
         controller_v2_step(&board, now_ms, &inputs);
     }
-    TEST_ASSERT_EQUAL_UINT32(1001, trace.capture.count);
+    TEST_ASSERT_EQUAL_UINT32(1501, trace.capture.count);
     TEST_ASSERT_EQUAL_UINT8(V2_LOOP_CLOSED, board.status.pump_loop);
-    for (; edge_us <= 4200000; edge_us += 1000) flow_trace_edge(&trace, edge_us);
-    inputs.flow = flow_trace_publish(&trace, 4200);
+    for (; edge_us <= 6200000; edge_us += 1000) flow_trace_edge(&trace, edge_us);
+    inputs.flow = flow_trace_publish(&trace, 6200);
     TEST_ASSERT_EQUAL_UINT8(V2_UNAVAILABLE, inputs.flow.quality);
-    TEST_ASSERT_EQUAL_UINT32(20, inputs.flow.seq);
+    TEST_ASSERT_EQUAL_UINT32(30, inputs.flow.seq);
     ++inputs.current.seq;
-    controller_v2_step(&board, 4200, &inputs);
+    controller_v2_step(&board, 6200, &inputs);
     TEST_ASSERT_EQUAL_UINT8(V2_LOOP_FALLBACK, board.status.pump_loop);
-    flow_trace_edge(&trace, 4204000);
-    TEST_ASSERT_EQUAL_UINT8(V2_EXPIRED, flow_trace_publish(&trace, 4204).quality);
-    for (uint32_t t = 4208000; t <= 4400000; t += 4000) flow_trace_edge(&trace, t);
-    inputs.flow = flow_trace_publish(&trace, 4400);
+    flow_trace_edge(&trace, 6204000);
+    TEST_ASSERT_EQUAL_UINT8(V2_EXPIRED, flow_trace_publish(&trace, 6204).quality);
+    for (uint32_t t = 6208000; t <= 6400000; t += 4000) flow_trace_edge(&trace, t);
+    inputs.flow = flow_trace_publish(&trace, 6400);
     TEST_ASSERT_EQUAL_UINT8(V2_VALID, inputs.flow.quality);
-    TEST_ASSERT_EQUAL_UINT32(21, inputs.flow.seq);
+    TEST_ASSERT_EQUAL_UINT32(31, inputs.flow.seq);
     TEST_ASSERT_EQUAL_UINT32(1500, inputs.flow.ml_min);
 }
 
@@ -638,9 +638,9 @@ static void test_flow_control_is_valid_across_phases_at_five_litres_per_minute(v
                 TEST_ASSERT_EQUAL_UINT8(V2_VALID, inputs.flow.quality);
                 TEST_ASSERT_EQUAL_UINT32(5000, inputs.flow.ml_min);
                 TEST_ASSERT_EQUAL_UINT32(previous_seq + 1u, inputs.flow.seq);
-                if (now_ms < 1800) TEST_ASSERT_EQUAL_UINT8(V2_OUTPUT_CHECKING, board.status.output_state);
-                else if (now_ms == 1800) TEST_ASSERT_EQUAL_UINT8(V2_LOOP_STARTUP, board.status.pump_loop);
-                else if (now_ms == 2000) TEST_ASSERT_EQUAL_UINT8(V2_LOOP_RECOVERY, board.status.pump_loop);
+                if (now_ms < 5000) TEST_ASSERT_EQUAL_UINT8(V2_OUTPUT_CHECKING, board.status.output_state);
+                else if (now_ms == 5000) TEST_ASSERT_EQUAL_UINT8(V2_LOOP_STARTUP, board.status.pump_loop);
+                else if (now_ms == 5200) TEST_ASSERT_EQUAL_UINT8(V2_LOOP_RECOVERY, board.status.pump_loop);
                 else TEST_ASSERT_EQUAL_UINT8(V2_LOOP_CLOSED, board.status.pump_loop);
             }
         }

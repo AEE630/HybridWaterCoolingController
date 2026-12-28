@@ -34,6 +34,8 @@ const FLOW_FRESH_MS: u32 = 2000;
 const TEMPERATURE_FRESH_MS: u32 = 2500;
 const REQUEST_RETRY: Duration = Duration::from_millis(200);
 const REQUEST_TIMEOUT: Duration = Duration::from_millis(900);
+// STOP is acknowledged after the nominal two-second ramp and flash commit.
+const STOP_TIMEOUT: Duration = Duration::from_secs(3);
 const HANDSHAKE_RETRY: Duration = Duration::from_secs(1);
 const CONFIG_RETRY_DELAY: Duration = Duration::from_secs(1);
 const FIRMWARE_RETRY_DELAY: Duration = Duration::from_secs(5);
@@ -1743,7 +1745,12 @@ impl BoardSession {
             HostRequest::OpenSession { .. } | HostRequest::ReopenSession { .. }
         );
         if let Some((first, last)) = pending.sent {
-            let retry = if now.saturating_duration_since(first) >= REQUEST_TIMEOUT {
+            let timeout = if matches!(pending.request, HostRequest::Stop) {
+                STOP_TIMEOUT
+            } else {
+                REQUEST_TIMEOUT
+            };
+            let retry = if now.saturating_duration_since(first) >= timeout {
                 if !handshake {
                     let pending = self.pending.take().expect("was pending");
                     self.handle_failure(&pending, "reply_timeout", now);
@@ -3662,12 +3669,30 @@ mod tests {
     }
 
     #[test]
+    fn stop_accepts_the_ack_after_two_seconds_of_ramping_and_a_flash_commit() {
+        let mut rig = Rig::new();
+        rig.open_and_allow_write();
+        rig.action(BoardAction::Stop);
+        let stop = rig.last();
+        for _ in 0..10 {
+            rig.tick(200);
+            assert_eq!(rig.last(), stop);
+            assert_eq!(rig.status()["pending"], "stop");
+        }
+        rig.tick(100);
+        rig.ack(stop.2, 0, 0, 1);
+        assert_eq!(rig.host.stop_ack_seq, rig.host.last_board_seq);
+        assert!(rig.status()["pending"].is_null());
+        assert!(rig.status()["error"].is_null());
+    }
+
+    #[test]
     fn repeated_stop_preserves_its_timeout_and_late_ack_cannot_confirm_a_new_stop() {
         let mut rig = Rig::new();
         rig.open_and_allow_write();
         rig.action(BoardAction::Stop);
         let first_seq = rig.last().2;
-        rig.tick(899);
+        rig.tick(2999);
         rig.host.submit(BoardAction::Stop, rig.now).unwrap();
         rig.tick(1);
         assert_eq!(rig.status()["error"], "stop: reply_timeout");

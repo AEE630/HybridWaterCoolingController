@@ -128,7 +128,7 @@ int main(void)
 {
     reset();
     /* Run the ordinary healthy cold-start sequence before time zero. */
-    for (uint32_t i = 0; i <= 9; ++i) tick(UINT32_MAX - 1800u + 200u * i);
+    for (uint32_t i = 0; i <= 25; ++i) tick(UINT32_MAX - 5000u + 200u * i);
     char line[2 * USB_CDC_MAX_WIRE_SIZE + 16];
     while (fgets(line, sizeof(line), stdin)) {
         if (strncmp(line, "tick ", 5) == 0) {

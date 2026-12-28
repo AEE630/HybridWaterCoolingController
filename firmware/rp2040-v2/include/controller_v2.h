@@ -421,6 +421,9 @@ typedef struct {
     uint32_t cooling_recovery_since_ms;
     uint32_t cooling_exit_since_ms;
     uint32_t cooling_exit_step_ms;
+    uint32_t stop_step_ms[3];
+    uint8_t ramping_off;
+    bool stopping;
     uint8_t ocp_samples;
     uint8_t ambient_recovery_samples;
     bool output_enabled;
@@ -452,6 +455,7 @@ typedef struct {
     bool write_allowed;
     bool publish_pending;
     bool reply_pending;
+    bool stop_reply_pending;
     uint8_t last_kind;
     uint16_t last_size;
     uint8_t last_payload[USB_CDC_MAX_PAYLOAD_SIZE];

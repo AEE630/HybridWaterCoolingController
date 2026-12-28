@@ -25,7 +25,7 @@ static void begin(uint32_t start_ms)
     inputs.rpm_valid = 7;
     inputs.rpm[0] = inputs.rpm[1] = inputs.rpm[2] = 1500;
     inputs.flow = (v2_flow_t){.quality = V2_VALID, .ml_min = 1500, .seq = 1};
-    for (uint32_t ms = 200; ms <= 1800; ms += 200) {
+    for (uint32_t ms = 200; ms <= 5000; ms += 200) {
         inputs.rpm_window_ms = ms;
         ++inputs.flow.seq;
         ++inputs.current.seq;
@@ -166,10 +166,21 @@ static void test_nav_turn_precedes_simultaneous_press(void)
     TEST_ASSERT_EQUAL_UINT(V2_LOCAL_MANUAL, board.status.mode);
 }
 
+static void stop_and_wait(void)
+{
+    TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&board));
+    v2_inputs_t inputs = board.inputs;
+    for (unsigned i = 0; i < 20 && board.stopping; ++i) {
+        ++inputs.current.seq;
+        controller_v2_step(&board, board.now_ms + 100, &inputs);
+    }
+    TEST_ASSERT_FALSE(board.stopping);
+}
+
 static void test_confirmation_expires_with_unchanged_inputs(void)
 {
     begin(0);
-    TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&board));
+    stop_and_wait();
     detent(V2_PIN_NAV_A, V2_PIN_NAV_B, reverse); /* START */
     button(V2_PIN_NAV_SW, true);
     button(V2_PIN_NAV_SW, false);
@@ -220,7 +231,7 @@ static void test_simultaneous_rotary_waveforms(void)
 static void test_navigation_cancels_pending_start(void)
 {
     begin(0);
-    TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&board));
+    stop_and_wait();
     detent(V2_PIN_NAV_A, V2_PIN_NAV_B, reverse); /* START */
     button(V2_PIN_NAV_SW, true);
     button(V2_PIN_NAV_SW, false);

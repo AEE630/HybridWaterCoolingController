@@ -9,6 +9,7 @@ import { click, flush, installDom } from './dom-stub.mjs';
 import { catalogueFor, getLocale, hasKey, LOCALES, t } from '../../../crates/bypass-gui/frontend/i18n/index.js';
 import { createApp } from '../../../crates/bypass-gui/frontend/main.js';
 import { feedforward, feedforwardTrend } from '../../../crates/bypass-gui/frontend/selectors/feedforward.js';
+import { BOARD_SERIES, createBoardTrends } from '../../../crates/bypass-gui/frontend/selectors/board-trends.js';
 import { CHART_DEFS, telemetryCharts, telemetryTrend } from '../../../crates/bypass-gui/frontend/selectors/metrics.js';
 import { buildRunModel } from '../../../crates/bypass-gui/frontend/selectors/run.js';
 import { sourceDetail } from '../../../crates/bypass-gui/frontend/selectors/sidecar.js';
@@ -974,6 +975,88 @@ test('a legacy chart pause is cleared even when the new session has the same dis
   assert.equal(pause.getAttribute('aria-pressed'), 'true');
   view.update(next);
   assert.equal(pause.getAttribute('aria-pressed'), 'false');
+});
+
+test('read-only board charts plot all four heat readings without configuring control', () => {
+  const view = createDataView({ boardSupport: true });
+  const status = makeBoardStatus({ heat_config: null, heat_demand: null });
+  status.heat.source_status = 'live';
+  status.heat.channels.reverse();
+  view.updateBoard(status, true, 1000);
+  view.updateBoard(status, true, 1200);
+  status.heat.seq++;
+  const before = structuredClone(status);
+  view.updateBoard(status, true, 1500);
+  assert.deepEqual(status, before);
+  for (const id of ['cpu-watts', 'gpu-watts', 'cpu-heat', 'gpu-heat']) {
+    assert.match(view.el.querySelector('.chart-line--' + id).getAttribute('d'), /^M.*L/, id);
+  }
+  assert.deepEqual(heatValues(view.boardTrends), [[90, 90], [130, 130], [57, 57], [61, 61]]);
+});
+
+function heatValues(trends) {
+  return BOARD_SERIES.slice(3, 5).flatMap((series) =>
+    trends.chart(series, 30, 5000).series.map((line) => line.samples.map(({ v }) => v)));
+}
+
+test('heat charts respect partial bindings and never substitute another GPU for a missing or replaced one', () => {
+  const trends = createBoardTrends();
+  const status = makeBoardStatus();
+  const [, , power, temperature] = status.heat.channels;
+  const other = [power, temperature].map((channel) => ({
+    ...channel, id: channel.id.replace('gpu-nvidia/0', 'gpu-nvidia/1'), physical_device_id: 'other', value: 99,
+  }));
+  status.heat.channels.unshift(...other);
+  trends.record(status, 1000);
+  assert.deepEqual(heatValues(trends), [[90], [], [57], []]);
+
+  status.heat_config = { channels: [[null, null], [power.id, null]], gpu_physical_device_id: power.physical_device_id };
+  trends.record(status, 1500);
+  assert.deepEqual(heatValues(trends), [[90], [130], [57], [61]]);
+  status.heat.channels = other;
+  status.heat.seq++;
+  trends.record(status, 2000);
+  power.physical_device_id = temperature.physical_device_id = 'replacement';
+  status.heat.channels.push(power, temperature);
+  status.heat.seq++;
+  trends.record(status, 2500);
+  assert.deepEqual(heatValues(trends), [[90, null], [130, null], [57, null], [61, null]]);
+});
+
+test('heat charts start a new curve when a device changes even if the channel and sequence are reused', () => {
+  const trends = createBoardTrends();
+  const status = makeBoardStatus();
+  const [, , power, temperature] = status.heat.channels;
+  trends.record(status, 1000);
+  status.heat.seq++;
+  trends.record(status, 1500);
+  power.physical_device_id = 'new';
+  power.value = 170;
+  temperature.physical_device_id = 'new';
+  temperature.value = 69;
+  trends.record(status, 2000);
+  assert.deepEqual(heatValues(trends), [[90, 90], [170], [57, 57], [69]]);
+});
+
+test('heat charts preserve zero and gaps across stale samples, sidecar loss and recovery', () => {
+  const trends = createBoardTrends();
+  const status = makeBoardStatus();
+  const [power, temperature] = status.heat.channels;
+  power.value = 0;
+  temperature.validity = 'invalid';
+  status.heat.age_ms = 2500;
+  trends.record(status, 3000);
+  assert.deepEqual(heatValues(trends), [[0], [130], [], [61]]);
+  status.heat.age_ms++;
+  status.heat.seq++;
+  trends.record(status, 3500);
+  trends.record({ ...status, heat: null }, 4000);
+  status.heat.age_ms = 100;
+  temperature.validity = 'measured';
+  status.heat.seq++;
+  trends.record(status, 4500);
+  assert.deepEqual(heatValues(trends), [[0, null, 0], [130, null, 130], [57], [61, null, 61]]);
+  assert.equal(trends.chart(BOARD_SERIES[3], 30, 5000).hasLine, false);
 });
 
 test('two isolated flow readings have statistics without a line across the gap', () => {

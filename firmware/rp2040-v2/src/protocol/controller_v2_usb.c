@@ -126,6 +126,7 @@ static void clear_session(controller_v2_t *c)
     c->next_telemetry = 0;
     memset(c->telemetry, 0, sizeof(c->telemetry));
     c->reply_pending = false;
+    c->stop_reply_pending = false;
     c->publish_pending = true;
 }
 
@@ -202,8 +203,16 @@ bool controller_v2_diagnostic(controller_v2_t *c, const char *message)
            send_sequenced(c, V2_DIAGNOSTIC, (const uint8_t *)message, (uint16_t)size);
 }
 
+static void ack(controller_v2_t *c, v2_result_t result, uint32_t grant);
+
 static void try_reply(controller_v2_t *c)
 {
+    /* Retries share the same pending STOP. Only acknowledge a durable cut. */
+    if (c->stop_reply_pending) {
+        if (c->stopping) return;
+        ack(c, c->storage_error ? V2_SAVE_FAILED : V2_OK, 0);
+        c->stop_reply_pending = false;
+    }
     if (c->reply_pending && send_sequenced(c, c->reply_kind, c->reply_payload, c->reply_size)) {
         c->reply_pending = false;
     }
@@ -253,7 +262,7 @@ void v2_usb_service(controller_v2_t *c)
     if (!c->connected) {
         return;
     }
-    if (c->reply_pending) {
+    if (c->reply_pending && !(c->stop_reply_pending && c->stopping)) {
         try_reply(c);
         return;
     }
@@ -586,6 +595,10 @@ static void dispatch(controller_v2_t *c, const usb_cdc_frame_t *r)
     default:
         result = V2_UNDEFINED_ACTION;
         break;
+    }
+    if (r->kind == V2_STOP && result == V2_OK && c->stopping) {
+        c->stop_reply_pending = true;
+        return;
     }
     ack(c, result, grant);
 }

@@ -92,6 +92,26 @@ impl Firmware {
         ack
     }
 
+    fn stop_and_wait(&mut self, session: u64, seq: u32, at: u32) {
+        assert_eq!(self.request(session, seq, HostRequest::Stop), None);
+        for elapsed in (100..=2000).step_by(100) {
+            let replies = self.messages(&format!("tick {}", at + elapsed));
+            match replies.as_slice() {
+                [(_, BoardMessage::Telemetry(t))] => {
+                    assert_ne!(t.switch_drives, 0);
+                    assert_eq!(t.grant_id, 0);
+                }
+                [(_, BoardMessage::Ack(ack))] => {
+                    assert_eq!((ack.request_seq, ack.result), (seq, 0));
+                    assert_eq!(self.exchange("output"), ["0/0/0/0"]);
+                    return;
+                }
+                _ => panic!("unexpected STOP response: {replies:?}"),
+            }
+        }
+        panic!("no durable STOP acknowledgement");
+    }
+
     fn hello(&mut self, at: u32) -> Hello {
         assert!(self.exchange("link 1").is_empty());
         let replies = self.messages(&format!("tick {at}"));
@@ -185,7 +205,7 @@ fn tuning_requires_stopped_outputs_and_confirmed_values_survive_reboot() {
     board.ack(session, 3, save.clone(), 2);
     board.ack(session, 4, HostRequest::SetWritePermission { enabled: true }, 0);
     board.ack(session, 5, save.clone(), 4);
-    board.ack(session, 6, HostRequest::Stop, 0);
+    board.stop_and_wait(session, 6, 100);
     let saved = board.tuning(session, 7, save.clone());
     assert!(saved.saved && !saved.trial);
     assert_eq!(saved.revision, default.revision + 1);
@@ -217,7 +237,7 @@ fn cup_calibration_round_trips_through_usb_and_survives_reboot() {
         HostRequest::SetWritePermission { enabled: true },
         0,
     );
-    board.ack(session, 3, HostRequest::Stop, 0);
+    board.stop_and_wait(session, 3, 100);
     let mut config = board.config(session, 4);
     for (probe, (id, crc)) in config
         .probe_rom
@@ -418,8 +438,8 @@ fn firmware_version_and_bootsel_require_an_authorized_durable_stop() {
         0,
     );
     board.ack(session, 5, HostRequest::EnterBootsel, 4);
-    board.ack(session, 6, HostRequest::Stop, 0);
-    let (_, stopped) = board.telemetry(120);
+    board.stop_and_wait(session, 6, 100);
+    let (_, stopped) = board.telemetry(2120);
     assert_eq!(stopped.applied_duty, [0; 3]);
     assert_eq!(stopped.switch_drives, 0);
     assert_eq!(
@@ -437,7 +457,7 @@ fn firmware_version_and_bootsel_require_an_authorized_durable_stop() {
         ),
         None
     );
-    assert!(board.messages("tick 150").is_empty());
+    assert!(board.messages("tick 2150").is_empty());
 }
 
 #[test]
@@ -543,7 +563,7 @@ fn rust_host_and_c_board_agree_on_session_control_protection_and_durable_config(
     config.flow_target_ml_min = 1600;
     config.temperature_offset_centi_c = [-125, 200, 0, 0, 0];
     board.ack(session, 12, HostRequest::WriteConfig(config.clone()), 4);
-    board.ack(session, 13, HostRequest::Stop, 0);
+    board.stop_and_wait(session, 13, 240);
     assert_eq!(board.exchange("output"), ["0/0/0/0"]);
     assert_eq!(
         board
@@ -559,7 +579,7 @@ fn rust_host_and_c_board_agree_on_session_control_protection_and_durable_config(
     );
     config.revision = 2;
     assert_eq!(board.config(session, 15), config);
-    assert_eq!(board.telemetry(260).1.output_state, 2);
+    assert_eq!(board.telemetry(2260).1.output_state, 2);
 
     board.exchange("reset");
     let second = board.hello(300);
@@ -601,18 +621,25 @@ fn rust_host_and_c_board_agree_on_session_control_protection_and_durable_config(
         },
         0,
     );
-    for ms in (380..=1580).step_by(200) {
-        assert_eq!(board.telemetry(ms).1.output_state, 0);
+    for ms in (380..=4780).step_by(200) {
+        let (_, state) = board.telemetry(ms);
+        assert_eq!(state.output_state, 0);
+        let switches = match ms {
+            ..2380 => 1,
+            2380..4380 => 5,
+            _ => 7,
+        };
+        assert_eq!(state.switch_drives, switches);
     }
-    assert_eq!(board.telemetry(1780).1.output_state, 1);
+    assert_eq!(board.telemetry(4980).1.output_state, 1);
     board.exchange("current 5100");
-    board.telemetry(1800);
-    assert_eq!(board.telemetry(1820).1.output_state, 3);
+    board.telemetry(5000);
+    assert_eq!(board.telemetry(5020).1.output_state, 3);
     assert_eq!(board.exchange("output"), ["0/0/0/0"]);
     board.exchange("current 600");
-    board.telemetry(1840);
+    board.telemetry(5040);
     board.ack(session, 6, HostRequest::ClearOcp, 0);
-    assert_eq!(board.telemetry(1860).1.output_state, 4);
+    assert_eq!(board.telemetry(5060).1.output_state, 4);
     assert_eq!(board.exchange("output"), ["0/0/0/0"]);
 }
 
@@ -649,14 +676,18 @@ fn prepared_shutdown_and_standby_wake_cross_the_real_codec() {
     for ms in (200..=3200).step_by(200) {
         board.exchange(&format!("tick {ms}"));
     }
-    assert_eq!(board.exchange("output"), ["0/0/0/0"]);
-    board.exchange("reset");
-    board.exchange("tick 3300");
-    board.exchange("vbus 1");
-    for ms in (3400..=5400).step_by(200) {
+    assert_ne!(board.exchange("output"), ["0/0/0/0"]);
+    for ms in (3300..=5200).step_by(100) {
         board.exchange(&format!("tick {ms}"));
     }
-    let hello = board.hello(5500);
+    assert_eq!(board.exchange("output"), ["0/0/0/0"]);
+    board.exchange("reset");
+    board.exchange("tick 5300");
+    board.exchange("vbus 1");
+    for ms in (5400..=10400).step_by(200) {
+        board.exchange(&format!("tick {ms}"));
+    }
+    let hello = board.hello(10500);
     board.ack(
         session + 1,
         1,
@@ -679,6 +710,6 @@ fn prepared_shutdown_and_standby_wake_cross_the_real_codec() {
         ),
         (3, 0xA57E7D, 7, 5)
     );
-    let (_, t) = board.telemetry(5600);
+    let (_, t) = board.telemetry(10600);
     assert_eq!((t.mode, t.output_state, t.switch_drives), (0, 1, 7));
 }

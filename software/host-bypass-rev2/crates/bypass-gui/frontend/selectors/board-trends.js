@@ -1,4 +1,5 @@
 import { boardSamples, hasFreshBoardTelemetry } from '../board.js';
+import { SOURCE_STALE_MS } from './sidecar.js';
 import { buildTrendSeries, decimateRuns, runsOf, sparklineBounds, TREND_MAX_POINTS } from './sparkline.js';
 
 const temps = [
@@ -17,22 +18,48 @@ export const BOARD_SERIES = [
 ];
 const DEFINITIONS = BOARD_SERIES.flat();
 
-function hostSamples(status, observed) {
-  const heat = status.heat;
-  const bindings = status.heat_config?.channels;
-  const reading = (source, measure) => {
-    const id = bindings?.[source]?.[measure];
-    const channel = heat?.channels?.find((item) => item.id === id);
-    return Number.isFinite(channel?.value) && Number.isFinite(heat.age_ms)
-      ? { quality: 1, seq: `${id}:${heat.seq}`, value: channel.value, age_ms: heat.age_ms } : null;
+const devicePath = (id) => id.split('/').slice(2, -1).join('/');
+
+// Display only. A partial binding also identifies the device for the other reading.
+function heatReadings(heat, config, kind) {
+  if (!Number.isFinite(heat?.age_ms) || heat.age_ms > SOURCE_STALE_MS ||
+      (heat.source_status != null && heat.source_status !== 'live')) return [null, null];
+  const gpu = kind === 'gpu';
+  const bindings = config?.channels?.[gpu ? 1 : 0] ?? [];
+  const bound = bindings.find(Boolean);
+  const path = bound && devicePath(bound);
+  const physical = gpu && bound ? config.gpu_physical_device_id : null;
+  const reading = (measure, role) => {
+    const id = bindings[measure];
+    const prefix = `heat/${kind}_${role}/`;
+    const matches = (heat.channels ?? []).filter((item) => {
+      if (!item.id.startsWith(prefix) || (id && item.id !== id)) return false;
+      if (path && devicePath(item.id) !== path) return false;
+      if (physical && item.physical_device_id !== physical) return false;
+      return item.validity === 'measured' && Number.isFinite(item.value);
+    });
+    return matches.length === 1 ? matches[0] : null;
   };
+  const power = reading(0, 'power');
+  const temperature = reading(1, 'temperature');
+  if (power && temperature && (devicePath(power.id) !== devicePath(temperature.id) ||
+      power.physical_device_id !== temperature.physical_device_id)) return [null, null];
+  return [power, temperature].map((channel) => channel && ({
+    quality: 1, seq: heat.seq, value: channel.value, age_ms: heat.age_ms,
+    source: `${channel.id}:${channel.physical_device_id ?? ''}`,
+  }));
+}
+
+function hostSamples(status, observed) {
+  const [cpuPower, cpuTemperature] = heatReadings(status.heat, status.heat_config, 'cpu');
+  const [gpuPower, gpuTemperature] = heatReadings(status.heat, status.heat_config, 'gpu');
   const fresh = hasFreshBoardTelemetry(status);
   const flow = status.heat_demand;
   const projected = (value) => fresh && Number.isFinite(value)
     ? { quality: 1, seq: status.telemetry.uptime_ms, value: value / 1000, age_ms: status.telemetry_age_ms }
     : null;
   return [
-    reading(0, 0), reading(1, 0), reading(0, 1), reading(1, 1),
+    cpuPower, gpuPower, cpuTemperature, gpuTemperature,
     projected(flow?.base_flow_ml_min ?? (status.config?.revision === status.telemetry?.config_revision
       ? status.config?.flow_target_ml_min : null)), projected(flow?.flow_ml_min),
     observed ? { ...observed, value: observed.value / 1000 } : null,
@@ -78,6 +105,11 @@ export function createBoardTrends() {
       const value = valid ? candidate.value / (index < 5 ? 100 : index === 5 ? 1000 : 1) : null;
       const sampleId = valid ? candidate.seq : null;
       const entries = channel.entries;
+      // Never join different sensors into one curve when the catalogue or binding changes.
+      if (candidate?.source && channel.source !== candidate.source) {
+        channel.source = candidate.source;
+        entries.length = 0;
+      }
       if (channel.sample !== sampleId || (!entries.length && valid)) {
         channel.sample = sampleId;
         const measuredAt = valid ? now - candidate.age_ms : now;

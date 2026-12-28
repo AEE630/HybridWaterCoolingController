@@ -110,6 +110,15 @@ static void healthy(fixture_t *f, uint32_t ms)
     sample_step(f, ms);
 }
 
+static void finish_stop(fixture_t *f)
+{
+    for (unsigned i = 0; i < 20 && f->board.stopping; ++i) {
+        healthy(f, f->board.now_ms + 100);
+    }
+    TEST_ASSERT_FALSE(f->board.stopping);
+    TEST_ASSERT_EQUAL_UINT(0, f->physical.switches);
+}
+
 static uint32_t u32_le(const uint8_t *p)
 {
     return (uint32_t)p[0] | ((uint32_t)p[1] << 8) | ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
@@ -316,6 +325,17 @@ static void test_protection_requests_replay_once_and_never_reuse_lease(void)
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
 
     request(&f, V2_STOP, NULL, 0);
+    TEST_ASSERT_EQUAL_UINT(saves, f.save_count);
+    TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.grant_id);
+    TEST_ASSERT_EQUAL_UINT(V2_STATE_BLOCKED, v2_acquire(&f.board, V2_HOST_MANUAL));
+    TEST_ASSERT_EQUAL_UINT(V2_STATE_BLOCKED, controller_v2_local_mode(&f.board, true));
+    f.tx_busy = false;
+    const unsigned before_retry = f.tx_count;
+    receive(&f, SESSION_ID, f.request_seq, V2_STOP, NULL, 0);
+    TEST_ASSERT_EQUAL_UINT(before_retry, f.tx_count);
+    f.tx_busy = true;
+    finish_stop(&f);
     TEST_ASSERT_EQUAL_UINT(saves + 1, f.save_count);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
     TEST_ASSERT_TRUE(f.board.reply_pending);
@@ -479,7 +499,37 @@ static void test_host_auto_loop_status_follows_the_applied_target_for_each_loop(
     request(&f, V2_SET_TARGETS, target, sizeof(target));
     ack(&f, V2_OK);
     TEST_ASSERT_EQUAL_UINT8(V2_LOOP_OFF, f.board.status.pump_loop);
+    TEST_ASSERT_EQUAL_UINT8(7, f.physical.switches);
+    const uint8_t before = f.physical.duty[0];
+    for (unsigned dt = 100; dt <= 100 * ((before + 4u) / 5u); dt += 100) {
+        ++f.input.flow.seq;
+        healthy(&f, 5600 + dt);
+        if (dt == 100) TEST_ASSERT_EQUAL_UINT8(before - 5, f.physical.duty[0]);
+    }
     TEST_ASSERT_EQUAL_UINT8(4, f.physical.switches);
+}
+
+static void test_manual_zero_ramps_until_the_switch_is_opened(void)
+{
+    fixture_t f;
+    init(&f, true, &READY);
+    healthy(&f, 0);
+    open_session(&f, 10);
+    enable_writes(&f);
+    const uint32_t grant = acquire(&f, V2_HOST_MANUAL);
+    v2_output_t target = {{70, 55, 30}, 7};
+    TEST_ASSERT_EQUAL_UINT(V2_OK, v2_targets(&f.board, grant, 4, 0, &target));
+    target.duty[0] = 0;
+    TEST_ASSERT_EQUAL_UINT(V2_OK, v2_targets(&f.board, grant, 4, 0, &target));
+    healthy(&f, 110);
+    TEST_ASSERT_EQUAL_UINT(65, f.physical.duty[0]);
+    TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
+    target.switches = 6;
+    TEST_ASSERT_EQUAL_UINT(V2_OK, v2_targets(&f.board, grant, 4, 0, &target));
+    TEST_ASSERT_EQUAL_UINT(0, f.physical.duty[0]);
+    TEST_ASSERT_EQUAL_UINT(6, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(55, f.physical.duty[1]);
+    TEST_ASSERT_EQUAL_UINT(30, f.physical.duty[2]);
 }
 
 static void test_local_duty_keeps_the_other_actuator_switches(void)
@@ -562,6 +612,7 @@ static void test_commissioning_save_failure_and_restart(void)
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
     f.flash_failed = true;
     request(&f, V2_STOP, NULL, 0);
+    finish_stop(&f);
     ack(&f, V2_SAVE_FAILED);
     TEST_ASSERT_EQUAL_UINT(V2_RECORD_RUNNING, f.flash.flags);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
@@ -714,13 +765,13 @@ static void restart_after_protection(fixture_t *f, uint32_t start)
     TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_start(&f->board, false));
     healthy(f, start);
     TEST_ASSERT_EQUAL_UINT(1, f->physical.switches);
-    for (unsigned i = 1; i <= 6; ++i) {
+    for (unsigned i = 1; i <= 22; ++i) {
         tach_step(f, start + i * 200, 7, 7);
-        TEST_ASSERT_EQUAL_UINT(i < 2 ? 1 : i < 4 ? 3 : 7, f->physical.switches);
+        TEST_ASSERT_EQUAL_UINT(i < 10 ? 1 : i < 20 ? 5 : 7, f->physical.switches);
         TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_CHECKING, f->board.status.output_state);
     }
     f->input.flow = (v2_flow_t){.ml_min = 1500, .seq = start, .quality = V2_VALID};
-    healthy(f, start + 1201);
+    healthy(f, start + 4401);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_RUNNING, f->board.status.output_state);
     TEST_ASSERT_EQUAL_UINT(7, f->board.power.passed);
 }
@@ -808,16 +859,16 @@ static void test_overcurrent_loss_and_recovery_require_explicit_start(void)
 
     f.input.current.quality = V2_UNAVAILABLE;
     f.input.current.age_ms = 990;
-    controller_v2_step(&f.board, 2201, &f.input);
+    controller_v2_step(&f.board, 5401, &f.input);
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
     f.input.current.age_ms = 1001;
-    controller_v2_step(&f.board, 2212, &f.input);
+    controller_v2_step(&f.board, 5412, &f.input);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_WAITING, f.board.status.output_state);
     TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_CURRENT_LOST);
-    healthy(&f, 2221);
+    healthy(&f, 5421);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
-    restart_after_protection(&f, 2226);
+    restart_after_protection(&f, 5426);
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
 }
 
@@ -884,6 +935,7 @@ static void test_independent_loops_ambient_recovery_and_protection_precedence(vo
     healthy(&f, 6650);
     TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_FORCE_COOLING);
     TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&f.board));
+    finish_stop(&f);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_STOPPED, f.board.status.output_state);
 }
@@ -1024,6 +1076,7 @@ static void test_cooling_exit_preserves_immediate_off_requests(void)
     TEST_ASSERT_EQUAL_UINT8(95, f.physical.duty[1]);
 
     TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&f.board));
+    finish_stop(&f);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
     TEST_ASSERT_EACH_EQUAL_UINT8(0, f.physical.duty, 3);
 }
@@ -1117,8 +1170,9 @@ static void test_no_flow_fallback_survives_a_full_uptime_wrap_until_restart(void
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
 
     TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&f.board));
+    finish_stop(&f);
     TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_start(&f.board, false));
-    healthy(&f, start + 2);
+    healthy(&f, f.board.now_ms + 2);
     TEST_ASSERT_FALSE(f.board.status.flags & V2_FLAG_NO_FLOW);
     TEST_ASSERT_EQUAL_UINT(V2_LOOP_STARTUP, f.board.status.pump_loop);
     TEST_ASSERT_EQUAL_UINT(35, f.physical.duty[0]);
@@ -1436,8 +1490,9 @@ static void test_tuning_is_reversible_session_scoped_and_saves_only_stopped(void
     controller_v2_link(&f.board, false);
     TEST_ASSERT_FALSE(f.board.tuning_active);
     TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&f.board));
+    finish_stop(&f);
     f.request_seq = 0;
-    open_session(&f, 2600);
+    open_session(&f, f.board.now_ms + 10);
     enable_writes(&f);
     candidate.flow_stop_ms = 3000;
     change_tuning(&f, 3, 4, &candidate);
@@ -1695,6 +1750,117 @@ static void test_fan_calibration_measures_repeated_starts_and_never_writes_flash
     TEST_ASSERT_FALSE(f.board.record.tuning_saved);
 }
 
+static void test_stop_keeps_protection_active_and_survives_disconnect(void)
+{
+    for (unsigned cause = 0; cause < 3; ++cause) {
+        fixture_t f;
+        init(&f, true, &READY);
+        const uint32_t start = UINT32_MAX - 40;
+        healthy(&f, start - 10);
+        open_session(&f, start);
+        enable_writes(&f);
+        const uint32_t grant = acquire(&f, V2_HOST_MANUAL);
+        const v2_output_t target = {{100, 80, 50}, 5};
+        TEST_ASSERT_EQUAL_UINT(V2_OK, v2_targets(&f.board, grant, 4, 0, &target));
+        TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+        request(&f, V2_STOP, NULL, 0);
+        healthy(&f, start + 100);
+        TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+        TEST_ASSERT_EQUAL_UINT(95, f.physical.duty[0]);
+        TEST_ASSERT_EQUAL_UINT(0, f.physical.duty[1]);
+        TEST_ASSERT_EQUAL_UINT(45, f.physical.duty[2]);
+        TEST_ASSERT_EQUAL_UINT(V2_TELEMETRY, f.tx.kind);
+        TEST_ASSERT_EQUAL_UINT(95, f.tx_data[16]);
+        TEST_ASSERT_EQUAL_UINT(0, f.board.grant_id);
+        if (cause == 0) {
+            f.input.current.raw_ma = 5000;
+            sample_step(&f, start + 101);
+            TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+            sample_step(&f, start + 103);
+            TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED | V2_RECORD_OCP, f.flash.flags);
+            ack(&f, V2_OK);
+        } else if (cause == 1) {
+            f.input.current.quality = V2_UNAVAILABLE;
+            sample_step(&f, start + 1101);
+            TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED | V2_RECORD_WAIT | V2_RECORD_CURRENT_LOST, f.flash.flags);
+            ack(&f, V2_OK);
+        } else {
+            controller_v2_link(&f.board, false);
+            const unsigned sends = f.tx_count;
+            healthy(&f, start + 590);
+            TEST_ASSERT_EQUAL_UINT(90, f.physical.duty[0]);
+            finish_stop(&f);
+            TEST_ASSERT_EQUAL_UINT(sends, f.tx_count);
+            TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED, f.flash.flags);
+        }
+        TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
+        TEST_ASSERT_FALSE(f.board.stopping);
+    }
+}
+
+static void test_full_duty_stop_takes_two_seconds_before_ack(void)
+{
+    fixture_t f;
+    init(&f, true, &READY);
+    healthy(&f, 0);
+    open_session(&f, 10);
+    enable_writes(&f);
+    const uint32_t grant = acquire(&f, V2_HOST_MANUAL);
+    const v2_output_t target = {{100, 100, 100}, 7};
+    TEST_ASSERT_EQUAL_UINT(V2_OK, v2_targets(&f.board, grant, 4, 0, &target));
+    const unsigned saves = f.save_count;
+    request(&f, V2_STOP, NULL, 0);
+    for (unsigned dt = 1; dt < 2000; ++dt) {
+        healthy(&f, 10 + dt);
+        if (dt % 200 == 0) receive(&f, SESSION_ID, f.request_seq, V2_STOP, NULL, 0);
+        TEST_ASSERT_EACH_EQUAL_UINT8(100 - 5 * (dt / 100), f.physical.duty, 3);
+        TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
+        TEST_ASSERT_EQUAL_UINT(saves, f.save_count);
+        TEST_ASSERT_TRUE(f.board.stop_reply_pending);
+    }
+    healthy(&f, 2010);
+    TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
+    TEST_ASSERT_EACH_EQUAL_UINT8(0, f.physical.duty, 3);
+    TEST_ASSERT_EQUAL_UINT(saves + 1, f.save_count);
+    TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED, f.flash.flags);
+    ack(&f, V2_OK);
+}
+
+static void test_staggered_start_and_gradual_stop(void)
+{
+    fixture_t f;
+    init(&f, true, &READY);
+    f.simulate_startup = true;
+    const uint32_t start = UINT32_MAX - 999;
+    healthy(&f, start - 1);
+    healthy(&f, start);
+    for (unsigned dt = 200; dt <= 4400; dt += 200) {
+        if (dt == 2000 || dt == 4000) {
+            healthy(&f, start + dt - 1);
+            TEST_ASSERT_EQUAL_UINT(dt == 2000 ? 1 : 5, f.physical.switches);
+        }
+        tach_step(&f, start + dt, 7, 7);
+        TEST_ASSERT_EQUAL_UINT(dt < 2000 ? 1 : dt < 4000 ? 5 : 7, f.physical.switches);
+    }
+    TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
+    const unsigned saves = f.save_count;
+    TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&f.board));
+    TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(V2_STATE_BLOCKED, controller_v2_start(&f.board, false));
+    TEST_ASSERT_EQUAL_UINT(V2_STATE_BLOCKED, controller_v2_request_bootsel(&f.board));
+    for (unsigned i = 1; i <= 7; ++i) {
+        healthy(&f, start + 4400 + i * 100 - 1);
+        TEST_ASSERT_EQUAL_UINT(40 - i * 5, f.physical.duty[0]);
+        TEST_ASSERT_EQUAL_UINT(saves, f.save_count);
+        healthy(&f, start + 4400 + i * 100);
+        TEST_ASSERT_EQUAL_UINT(35 - i * 5, f.physical.duty[0]);
+        TEST_ASSERT_EQUAL_UINT(f.physical.duty[0], f.physical.duty[1]);
+        TEST_ASSERT_EQUAL_UINT(i < 4 ? 7 : i < 7 ? 3 : 0, f.physical.switches);
+    }
+    TEST_ASSERT_EQUAL_UINT(saves + 1, f.save_count);
+    TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED, f.flash.flags);
+}
+
 static void test_power_sequence_and_vbus(void)
 {
     fixture_t f;
@@ -1708,18 +1874,15 @@ static void test_power_sequence_and_vbus(void)
     healthy(&f, 401);
     TEST_ASSERT_EQUAL_UINT(1, f.physical.switches);
     tach_step(&f, 402, 7, 7);
-    TEST_ASSERT_EQUAL_UINT(3, f.physical.switches);
-    tach_step(&f, 602, 7, 7);
-    tach_step(&f, 802, 7, 7);
+    TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+    for (unsigned ms = 602; ms <= 4402; ms += 200) tach_step(&f, ms, 7, 7);
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
-    tach_step(&f, 1002, 7, 7);
-    tach_step(&f, 1202, 7, 7);
     TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
     f.input.flow = (v2_flow_t){.ml_min = 1400, .quality = V2_VALID, .seq = 1};
     f.input.vbus_high = true;
-    open_session(&f, 1210);
+    open_session(&f, 4410);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_RUNNING, f.board.status.output_state);
-    healthy(&f, 1500);
+    healthy(&f, 4700);
     request(&f, V2_GET_POWER, NULL, 0);
     TEST_ASSERT_EQUAL_UINT(V2_POWER, f.tx.kind);
     TEST_ASSERT_EQUAL_UINT(34, f.tx.payload_len);
@@ -1732,15 +1895,19 @@ static void test_power_sequence_and_vbus(void)
     request(&f, V2_POWER_CONTROL, prepare, sizeof(prepare));
     ack(&f, V2_OK);
     f.input.vbus_high = false;
-    for (unsigned ms = 1600; ms < 4600; ms += 100) healthy(&f, ms);
+    for (unsigned ms = 4800; ms < 7800; ms += 100) healthy(&f, ms);
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
     f.input.vbus_high = true;
-    healthy(&f, 4600);
+    healthy(&f, 7800);
     TEST_ASSERT_EQUAL_UINT(POWER_PREPARED, f.board.power.state);
     TEST_ASSERT_EQUAL_UINT(3000, f.board.power.last_low_ms);
     f.input.vbus_high = false;
     controller_v2_link(&f.board, false);
-    for (unsigned ms = 4700; ms <= 7700; ms += 100) healthy(&f, ms);
+    for (unsigned ms = 7900; ms <= 10900; ms += 100) healthy(&f, ms);
+    TEST_ASSERT_TRUE(f.board.stopping);
+    TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
+    TEST_ASSERT_EQUAL_HEX64(0, f.flash.standby_id);
+    finish_stop(&f);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
     TEST_ASSERT_EQUAL_HEX64(42, f.flash.standby_id);
     const v2_record_t saved = f.flash;
@@ -1852,6 +2019,7 @@ static void test_vbus_timeout_and_manual_stop_during_standby(void)
     ack(&f, V2_OK);
     f.input.vbus_high = false;
     for (unsigned t = 125600; t <= 128600; t += 100) healthy(&f, t);
+    finish_stop(&f);
     TEST_ASSERT_EQUAL_HEX64(9, f.flash.standby_id);
     const v2_record_t standby = f.flash;
     init(&f, true, &standby);
@@ -1863,6 +2031,24 @@ static void test_vbus_timeout_and_manual_stop_during_standby(void)
     healthy(&f, 10);
     healthy(&f, 800);
     TEST_ASSERT_FALSE(f.board.launched);
+}
+
+static void test_stop_does_not_extend_an_unconfirmed_motor_deadline(void)
+{
+    fixture_t f;
+    init(&f, true, &READY);
+    f.simulate_startup = true;
+    for (unsigned ms = 0; ms <= 4000; ms += 200) tach_step(&f, ms, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
+    healthy(&f, 4199);
+    TEST_ASSERT_EQUAL_UINT(V2_OK, controller_v2_stop(&f.board));
+    TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+    tach_step(&f, 4200, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(1, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(35, f.physical.duty[0]);
+    TEST_ASSERT_EQUAL_UINT(4, f.board.power.stalled);
+    finish_stop(&f);
+    TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED, f.flash.flags);
 }
 
 static void test_self_test_is_preempted_by_trip_monitor_loss_and_stop(void)
@@ -1889,6 +2075,7 @@ static void test_self_test_is_preempted_by_trip_monitor_loss_and_stop(void)
             TEST_ASSERT_EQUAL_UINT(V2_RECORD_WAIT | V2_RECORD_CURRENT_LOST, f.flash.flags);
         } else {
             request(&f, V2_STOP, NULL, 0);
+            finish_stop(&f);
             ack(&f, V2_OK);
             TEST_ASSERT_EQUAL_UINT(V2_RECORD_STOPPED, f.flash.flags);
         }
@@ -1925,7 +2112,7 @@ static void test_startup_isolates_bad_channels_even_during_forced_cooling(void)
 
     init(&f, true, &READY);
     f.simulate_startup = true;
-    for (unsigned t = 0; t <= 6200; t += 200) tach_step(&f, t, 0, 7);
+    for (unsigned t = 0; t <= 8200; t += 200) tach_step(&f, t, 0, 7);
     TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
     TEST_ASSERT_EQUAL_UINT(V2_RECORD_WAIT, f.flash.flags);
     TEST_ASSERT_EQUAL_UINT(STOP_NO_PUMP, f.board.power.stop_reason);
@@ -1958,27 +2145,36 @@ static void test_startup_current_alone_confirms_each_channel_without_tach_update
     fixture_t f;
     begin_checks(&f, &READY);
     static const int32_t current[] = {450, 575, 625};
-    static const int16_t delta[] = {100, 125, 50};
+    static const int16_t delta[] = {100, 50, 125};
+    static const unsigned stage[] = {CHECK_PUMP_A, CHECK_FAN, CHECK_PUMP_B, CHECK_FLOW};
+    static const unsigned passed[] = {1, 5, 7};
     for (unsigned i = 0; i < 3; ++i) {
-        const uint32_t start = 1 + 400 * i;
+        const uint32_t start = 1 + 2000 * i;
         f.input.current.raw_ma = current[i];
         f.input.rpm_valid = 0;
         for (unsigned dt = 2; dt <= 400; dt += 2) {
             sample_step(&f, start + dt);
-            if (dt < 400) TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A + i, f.board.power.stage);
+            if (dt < 400) TEST_ASSERT_EQUAL_UINT(stage[i], f.board.power.stage);
         }
-        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B + i, f.board.power.stage);
-        TEST_ASSERT_EQUAL_UINT((1u << (i + 1)) - 1, f.board.power.passed);
-        TEST_ASSERT_EQUAL_INT16(delta[i], f.board.power.delta_ma[i]);
+        TEST_ASSERT_EQUAL_UINT(passed[i], f.board.power.passed);
+        const unsigned channel = stage[i] - 1;
+        TEST_ASSERT_EQUAL_INT16(delta[channel], f.board.power.delta_ma[channel]);
+        if (i < 2) {
+            sample_step(&f, start + 1000);
+            sample_step(&f, start + 1999);
+            TEST_ASSERT_EQUAL_UINT(stage[i], f.board.power.stage);
+            sample_step(&f, start + 2000);
+        }
+        TEST_ASSERT_EQUAL_UINT(stage[i + 1], f.board.power.stage);
     }
     TEST_ASSERT_EQUAL_UINT(0, f.board.power.invalid | f.board.power.stalled);
     TEST_ASSERT_EQUAL_UINT(0, f.input.rpm_valid);
     TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_CHECKING, f.board.status.output_state);
     f.input.flow = (v2_flow_t){.quality = V2_VALID, .seq = 2, .ml_min = 1450};
-    sample_step(&f, 1202);
+    sample_step(&f, 4402);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_RUNNING, f.board.status.output_state);
-    open_session(&f, 1220);
+    open_session(&f, 4420);
     request(&f, V2_GET_POWER, NULL, 0);
     TEST_ASSERT_EQUAL_UINT(34, f.tx.payload_len);
     TEST_ASSERT_EQUAL_UINT(7, f.tx_data[19]);
@@ -1995,16 +2191,21 @@ static void test_startup_never_combines_partial_current_and_rpm_evidence(void)
     spin_sample(&f, 401, 350, 1, 7);
     spin_sample(&f, 601, 450, 0, 7);
     spin_sample(&f, 801, 350, 1, 7);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     spin_sample(&f, 1001, 350, 1, 7);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-    TEST_ASSERT_EQUAL_UINT(0, f.board.power.delta_ma[0]);
-    spin_sample(&f, 1201, 450, 1, 7);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-    spin_sample(&f, 1401, 450, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+    spin_sample(&f, 2001, 350, 1, 7);
     TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
-    spin_sample(&f, 1601, 450, 7, 7);
-    spin_sample(&f, 1801, 450, 7, 7);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.delta_ma[0]);
+    spin_sample(&f, 2201, 450, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+    spin_sample(&f, 2401, 450, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(5, f.board.power.passed);
+    spin_sample(&f, 3201, 450, 1, 7);
+    spin_sample(&f, 4001, 450, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
+    spin_sample(&f, 4201, 450, 7, 7);
+    spin_sample(&f, 4401, 450, 7, 7);
     TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
     TEST_ASSERT_EQUAL_UINT(7, f.board.power.passed);
 }
@@ -2015,33 +2216,36 @@ static void test_startup_current_needs_fresh_consecutive_windows_and_a_clean_bas
     begin_checks(&f, &READY);
     spin_sample(&f, 201, 450, 0, 0);
     controller_v2_step(&f.board, 401, &f.input); /* Same INA219 conversion. */
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     spin_sample(&f, 601, 450, 0, 0); /* Missing window breaks continuity. */
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     f.input.current.quality = V2_UNAVAILABLE;
     sample_step(&f, 603);
     spin_sample(&f, 801, 450, 0, 0);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     spin_sample(&f, 1001, 360, 0, 0);
     spin_sample(&f, 1201, 360, 0, 0);
     spin_sample(&f, 1401, 250, 0, 0);
     spin_sample(&f, 1601, 250, 0, 0);
     spin_sample(&f, 1801, 2000, 0, 0);
     spin_sample(&f, 2001, 2000, 0, 0);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     spin_sample(&f, 2201, 450, 0, 0);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     spin_sample(&f, 2401, 450, 0, 0);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-    /* Pump A changes to 100%. Its extra draw cannot confirm pump B. */
+    TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
+    /* Pump A changes to 100%. Its extra draw cannot confirm the fan. */
     f.input.temperature[0] = (v2_temp_t){.quality = V2_VALID, .seq = 1, .value = 6200};
     spin_sample(&f, 2410, 450, 0, 0);
     spin_sample(&f, 2610, 600, 0, 0);
     spin_sample(&f, 2810, 600, 0, 0);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-    spin_sample(&f, 3410, 600, 2, 7);
-    spin_sample(&f, 3610, 600, 2, 7);
     TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+    spin_sample(&f, 3410, 600, 4, 7);
+    spin_sample(&f, 3610, 600, 4, 7);
+    TEST_ASSERT_EQUAL_UINT(5, f.board.power.passed);
+    spin_sample(&f, 4401, 600, 4, 7);
+    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
 }
 
 static void test_spin_current_checks_fractional_mean_before_rounding(void)
@@ -2051,42 +2255,46 @@ static void test_spin_current_checks_fractional_mean_before_rounding(void)
     for (unsigned dt = 2; dt <= 400; dt += 2) {
         spin_sample(&f, 1 + dt, dt % 200 ? 851 : 850, 0, 7);
     }
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+    TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
     spin_sample(&f, 601, 850, 0, 7);
     spin_sample(&f, 801, 850, 0, 7);
-    TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-    spin_sample(&f, 1001, 880, 0, 7);
-    spin_sample(&f, 1201, 880, 0, 7);
+    TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+    spin_sample(&f, 1601, 850, 0, 7);
+    spin_sample(&f, 2001, 850, 0, 7);
     for (unsigned dt = 2; dt <= 400; dt += 2) {
-        spin_sample(&f, 1201 + dt, dt % 200 ? 1181 : 1180, 0, 7);
+        spin_sample(&f, 2001 + dt, dt % 200 ? 1151 : 1150, 0, 7);
     }
-    TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
-    spin_sample(&f, 1801, 1180, 0, 7);
-    spin_sample(&f, 2001, 1180, 0, 7);
+    TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+    spin_sample(&f, 2601, 1150, 0, 7);
+    spin_sample(&f, 2801, 1150, 0, 7);
+    TEST_ASSERT_EQUAL_UINT(5, f.board.power.passed);
+    spin_sample(&f, 3601, 1150, 0, 7);
+    spin_sample(&f, 4001, 1150, 0, 7);
+    spin_sample(&f, 4201, 1180, 0, 7);
+    spin_sample(&f, 4401, 1180, 0, 7);
     TEST_ASSERT_EQUAL_UINT(7, f.board.power.passed);
 }
 
-static void test_isolation_remeasures_a_contaminated_baseline_before_fan_start(void)
+static void test_isolation_remeasures_a_contaminated_baseline_before_pump_b_start(void)
 {
     fixture_t f;
     begin_checks(&f, &READY);
-    for (unsigned ms = 201; ms <= 5601; ms += 200) {
-        const int ma = ms < 2401 ? 350 : ms <= 5001 ? 450 : 475;
-        spin_sample(&f, ms, ma, ms >= 2401 ? 1 : 0, 7);
+    for (unsigned ms = 201; ms <= 4001; ms += 200) {
+        /* Forced cooling changes A's draw while the fan is being checked. */
+        if (ms == 2201) f.input.temperature[0] = (v2_temp_t){6200, V2_VALID, 0, 1};
+        spin_sample(&f, ms, ms <= 2001 ? 450 : 600, 1, 7);
     }
-    /* The no-flow boost on A invalidated B's baseline. Cut B, then wait
-     * for one fresh shunt conversion with A alone before enabling the fan. */
-    TEST_ASSERT_EQUAL_UINT(2, f.board.power.stalled);
+    TEST_ASSERT_EQUAL_UINT(4, f.board.power.stalled);
     TEST_ASSERT_EQUAL_UINT(1, f.physical.switches);
-    controller_v2_step(&f.board, 5602, &f.input);
+    controller_v2_step(&f.board, 4002, &f.input);
     TEST_ASSERT_EQUAL_UINT(1, f.physical.switches);
-    spin_sample(&f, 5603, 475, 1, 7);
-    TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
-    spin_sample(&f, 5803, 575, 1, 7);
-    spin_sample(&f, 6003, 575, 1, 7);
-    TEST_ASSERT_EQUAL_UINT(100, f.board.power.delta_ma[2]);
-    TEST_ASSERT_EQUAL_UINT(5, f.board.power.passed);
-    TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+    spin_sample(&f, 4003, 475, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(3, f.physical.switches);
+    spin_sample(&f, 4203, 575, 1, 7);
+    spin_sample(&f, 4403, 575, 1, 7);
+    TEST_ASSERT_EQUAL_UINT(100, f.board.power.delta_ma[1]);
+    TEST_ASSERT_EQUAL_UINT(3, f.board.power.passed);
+    TEST_ASSERT_EQUAL_UINT(3, f.physical.switches);
 }
 
 static void test_isolation_uses_latest_tach_quality_even_at_first_overlimit(void)
@@ -2130,26 +2338,29 @@ static void test_startup_delta_bounds_transients_and_fan_deadline(void)
             const int32_t ma = dt < 200 || dt == 400 ? 450 : 350;
             spin_sample(&f, 1 + dt, ma, 0, 7);
         }
-        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+        TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
         TEST_ASSERT_EQUAL_UINT(1, f.board.power.delta_ma[0]);
         spin_sample(&f, 601, 379, 0, 7);
         spin_sample(&f, 801, 379, 0, 7);
         spin_sample(&f, 1001, 380, 0, 7);
-        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_A, f.board.power.stage);
+        TEST_ASSERT_EQUAL_UINT(0, f.board.power.passed);
         spin_sample(&f, 1201, 380, 0, 7);
-        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-        spin_sample(&f, 1401, 881, 0, 7);
-        spin_sample(&f, 1601, 881, 0, 7);
-        spin_sample(&f, 1801, 880, 0, 7);
-        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
-        spin_sample(&f, 2001, 880, 0, 7);
+        TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+        spin_sample(&f, 2001, 380, 0, 7);
         TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
         for (unsigned t = 2201; t <= 3601; t += 200) {
-            spin_sample(&f, t, t < 3001 ? 899 : 1181, 0, 7);
+            spin_sample(&f, t, t < 3001 ? 399 : 681, 0, 7);
         }
-        spin_sample(&f, 3801, 900, 0, 7);
-        TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
-        spin_sample(&f, 4001 + late, 900, 0, 7);
+        spin_sample(&f, 3801, 400, 0, 7);
+        TEST_ASSERT_EQUAL_UINT(1, f.board.power.passed);
+        spin_sample(&f, 4001 + late, 400, 0, 7);
+        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
+        const unsigned baseline = late ? 380 : 400;
+        spin_sample(&f, 4201 + late, baseline + 501, 0, 7);
+        spin_sample(&f, 4401 + late, baseline + 501, 0, 7);
+        spin_sample(&f, 4601 + late, baseline + 500, 0, 7);
+        TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
+        spin_sample(&f, 4801 + late, baseline + 500, 0, 7);
         TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
         TEST_ASSERT_EQUAL_UINT(late ? 3 : 7, f.board.power.passed);
         TEST_ASSERT_EQUAL_UINT(late ? 4 : 0, f.board.power.stalled);
@@ -2162,15 +2373,16 @@ static void test_isolated_pump_draw_does_not_mask_the_next_current_step(void)
     begin_checks(&f, &READY);
     for (unsigned t = 201; t <= 3001; t += 200) spin_sample(&f, t, 1000, 0, 7);
     TEST_ASSERT_EQUAL_UINT(1, f.board.power.stalled);
-    TEST_ASSERT_EQUAL_UINT(2, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(4, f.physical.switches);
     spin_sample(&f, 3201, 450, 0, 0);
     spin_sample(&f, 3401, 450, 0, 0);
-    TEST_ASSERT_EQUAL_UINT(100, f.board.power.delta_ma[1]);
+    TEST_ASSERT_EQUAL_UINT(100, f.board.power.delta_ma[2]);
     TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
-    spin_sample(&f, 3601, 500, 0, 0);
-    spin_sample(&f, 3801, 500, 0, 0);
+    for (unsigned t = 3601; t <= 5001; t += 200) spin_sample(&f, t, 450, 0, 0);
+    spin_sample(&f, 5201, 500, 0, 0);
+    spin_sample(&f, 5401, 500, 0, 0);
     TEST_ASSERT_EQUAL_UINT(6, f.board.power.passed);
-    for (unsigned t = 4001; t <= 5001; t += 200) spin_sample(&f, t, 500, 0, 0);
+    spin_sample(&f, 5402, 500, 0, 0);
     TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_NO_FLOW);
     TEST_ASSERT_EQUAL_UINT(6, f.physical.switches);
     TEST_ASSERT_EQUAL_UINT(40, f.physical.duty[1]);
@@ -2206,15 +2418,15 @@ static void test_preparation_preserves_flow_loss_after_closed_loop(void)
 {
     fixture_t f;
     begin_checks(&f, &READY);
-    for (unsigned t = 201; t <= 1601; t += 200) {
+    for (unsigned t = 201; t <= 4801; t += 200) {
         f.input.flow = (v2_flow_t){.quality = V2_VALID, .seq = t, .ml_min = 1500};
         tach_step(&f, t, 7, 7);
     }
     f.input.flow.quality = V2_UNAVAILABLE;
-    healthy(&f, 1700);
+    healthy(&f, 4900);
     TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_NO_FLOW);
     TEST_ASSERT_EQUAL_UINT(V2_OK, v2_power_control(&f.board, 1, 42, READY.config.revision, V2_BOARD_AUTO, 0));
-    healthy(&f, 1701);
+    healthy(&f, 4901);
     TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_NO_FLOW);
     TEST_ASSERT_EQUAL_UINT(40, f.physical.duty[0]);
     TEST_ASSERT_EQUAL_UINT(V2_LOOP_FALLBACK, f.board.status.pump_loop);
@@ -2237,6 +2449,8 @@ static void test_vbus_low_must_qualify_before_prepare_expires(void)
         healthy(&f, start + 119998);
         TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
         healthy(&f, start + 120002);
+        TEST_ASSERT_EQUAL_UINT(edge < 117000, f.board.stopping);
+        if (edge < 117000) finish_stop(&f);
         TEST_ASSERT_EQUAL_UINT(edge < 117000 ? POWER_STANDBY : POWER_EXPIRED, f.board.power.state);
         TEST_ASSERT_EQUAL_UINT(edge < 117000 ? 0 : 7, f.physical.switches);
     }
@@ -2247,7 +2461,7 @@ static void test_slow_pumps_have_independent_deadlines_but_fan_keeps_two_seconds
     fixture_t f;
     begin_checks(&f, &READY);
     for (unsigned pump = 0; pump < 2; ++pump) {
-        const unsigned start = 1 + pump * 3000;
+        const unsigned start = 1 + pump * 5000;
         const unsigned enabled = pump == 0 ? 1 : 3;
         for (unsigned elapsed = 200; elapsed <= 2800; elapsed += 200) {
             tach_step(&f, start + elapsed, elapsed == 2800 ? enabled : pump, 7);
@@ -2256,11 +2470,15 @@ static void test_slow_pumps_have_independent_deadlines_but_fan_keeps_two_seconds
         }
         tach_step(&f, start + 3000, enabled, 7);
         TEST_ASSERT_EQUAL_UINT(enabled, f.board.power.passed);
+        if (!pump) {
+            TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
+            for (unsigned t = 3201; t < 5001; t += 200) tach_step(&f, t, 1, 7);
+            TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+            tach_step(&f, 5001, 1, 7);
+            TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
+        }
     }
-    TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
-    for (unsigned t = 6201; t < 8001; t += 200) tach_step(&f, t, 3, 7);
-    TEST_ASSERT_EQUAL_UINT(7, f.physical.switches);
-    tach_step(&f, 8001, 3, 7);
+    TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
     TEST_ASSERT_EQUAL_UINT(4, f.board.power.stalled);
     TEST_ASSERT_EQUAL_UINT(3, f.physical.switches);
 }
@@ -2277,9 +2495,9 @@ static void test_slow_pumps_respect_flow_deadline_and_cooling_exit(void)
             f.input.temperature[0].value = 3000;
             healthy(&f, 101);
         }
-        /* Each pump first turns at 2400 ms and passes at 2600 ms. */
+        /* A passes at 2600 ms, fan at 3000 ms, B starts at 4600 ms. */
         for (unsigned t = 201; t <= 5001; t += 200) {
-            const unsigned rotating = t < 2401 ? 0 : t < 5001 ? 1 : 3;
+            const unsigned rotating = t < 2401 ? 0 : t < 5001 ? 5 : 7;
             tach_step(&f, t, rotating, 7);
         }
         TEST_ASSERT_EQUAL_UINT(CHECK_PUMP_B, f.board.power.stage);
@@ -2288,8 +2506,8 @@ static void test_slow_pumps_respect_flow_deadline_and_cooling_exit(void)
         TEST_ASSERT_EQUAL_UINT(hot ? 100 : 35, f.physical.duty[1]);
         healthy(&f, 5101);
         TEST_ASSERT_FALSE(f.board.cooling);
-        tach_step(&f, 5201, 3, 7);
-        TEST_ASSERT_EQUAL_UINT(CHECK_FAN, f.board.power.stage);
+        tach_step(&f, 5201, 7, 7);
+        TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
         TEST_ASSERT_EQUAL_UINT(hot ? 95 : 40, f.physical.duty[0]);
         TEST_ASSERT_EQUAL_UINT(hot ? 95 : 40, f.physical.duty[1]);
         healthy(&f, 5300);
@@ -2307,7 +2525,7 @@ static void test_late_or_unsafe_pump_does_not_get_another_window(void)
     tach_step(&f, 2801, 1, 7);
     tach_step(&f, 3002, 1, 7);
     TEST_ASSERT_EQUAL_UINT(1, f.board.power.stalled);
-    TEST_ASSERT_EQUAL_UINT(2, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(4, f.physical.switches);
 
     begin_checks(&f, &READY);
     for (unsigned t = 201; t <= 2201; t += 200) tach_step(&f, t, 0, 7);
@@ -2330,7 +2548,7 @@ static void test_current_gaps_cannot_extend_channel_deadline(void)
     }
     TEST_ASSERT_EQUAL_UINT(1, f.board.power.invalid);
     healthy(&f, 6003);
-    TEST_ASSERT_EQUAL_UINT(2, f.physical.switches);
+    TEST_ASSERT_EQUAL_UINT(4, f.physical.switches);
 }
 
 static void test_hot_isolation_requires_post_fault_safe_current(void)
@@ -2338,25 +2556,25 @@ static void test_hot_isolation_requires_post_fault_safe_current(void)
     for (unsigned scenario = 0; scenario < 3; ++scenario) {
         fixture_t f;
         begin_checks(&f, &READY);
-        for (unsigned t = 201; t <= 2201; t += 200) tach_step(&f, t, 1, 7);
+        for (unsigned t = 201; t <= 3801; t += 200) tach_step(&f, t, 1, 7);
         f.input.current.raw_ma = 5100;
         f.input.temperature[0] = (v2_temp_t){.value = 6200, .seq = 1, .quality = V2_VALID};
-        sample_step(&f, 2401);
+        sample_step(&f, 4001);
         TEST_ASSERT_EQUAL_UINT(1, f.physical.switches);
         TEST_ASSERT_EQUAL_UINT(35, f.physical.duty[0]);
         TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_FORCE_COOLING);
         if (!scenario) {
-            healthy(&f, 2403);
-            TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+            healthy(&f, 4003);
+            TEST_ASSERT_EQUAL_UINT(3, f.physical.switches);
             TEST_ASSERT_EQUAL_UINT(100, f.physical.duty[0]);
         } else if (scenario == 1) {
-            sample_step(&f, 2403);
+            sample_step(&f, 4003);
             TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
             TEST_ASSERT_TRUE(f.flash.flags & V2_RECORD_OCP);
         } else {
             for (unsigned dt = 2; dt <= V2_CURRENT_MAX_AGE_MS + 2; dt += 2) {
                 f.input.current.quality = dt % 4 ? V2_UNAVAILABLE : V2_VALID;
-                sample_step(&f, 2401 + dt);
+                sample_step(&f, 4001 + dt);
                 TEST_ASSERT_TRUE(f.physical.duty[0] <= 35);
             }
             TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
@@ -2386,20 +2604,20 @@ static void test_hot_isolation_checks_timeout_before_accepting_safe_current(void
     for (unsigned gap = 1000; gap <= 1002; gap += 2) {
         fixture_t f;
         begin_checks(&f, &READY);
-        for (unsigned t = 201; t <= 2201; t += 200) tach_step(&f, t, 1, 7);
-        alternating_hot_current(&f, 2401, gap);
+        for (unsigned t = 201; t <= 3801; t += 200) tach_step(&f, t, 1, 7);
+        alternating_hot_current(&f, 4001, gap);
         TEST_ASSERT_EQUAL_UINT(1, f.physical.switches);
         TEST_ASSERT_EQUAL_UINT(35, f.physical.duty[0]);
-        healthy(&f, 2401 + gap);
+        healthy(&f, 4001 + gap);
         if (gap == 1000) {
-            TEST_ASSERT_EQUAL_UINT(5, f.physical.switches);
+            TEST_ASSERT_EQUAL_UINT(3, f.physical.switches);
             TEST_ASSERT_EQUAL_UINT(100, f.physical.duty[0]);
-            TEST_ASSERT_EQUAL_UINT(100, f.physical.duty[2]);
+            TEST_ASSERT_EQUAL_UINT(100, f.physical.duty[1]);
         } else {
             TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
             TEST_ASSERT_EQUAL_UINT(V2_RECORD_WAIT | V2_RECORD_CURRENT_LOST, f.flash.flags);
             TEST_ASSERT_EQUAL_UINT(STOP_CURRENT_LOST, f.board.power.stop_reason);
-            healthy(&f, 3405);
+            healthy(&f, 5005);
             TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_WAITING, f.board.status.output_state);
             TEST_ASSERT_EQUAL_UINT(0, f.physical.switches);
         }
@@ -2435,11 +2653,11 @@ static void test_hot_post_flash_wait_requires_new_safe_current_within_one_second
 
 static void test_hot_start_overrides_duties_during_spin_and_flow_wait(void)
 {
-    for (unsigned hot = 826; hot <= 1226; hot += 400) {
+    for (unsigned hot = 4026; hot <= 4426; hot += 400) {
         fixture_t f;
         begin_checks(&f, &READY);
         for (unsigned t = 201; t < hot; t += 200) tach_step(&f, t, 7, 7);
-        TEST_ASSERT_EQUAL_UINT(hot == 826 ? CHECK_FAN : CHECK_FLOW, f.board.power.stage);
+        TEST_ASSERT_EQUAL_UINT(hot == 4026 ? CHECK_PUMP_B : CHECK_FLOW, f.board.power.stage);
         f.input.temperature[0] = (v2_temp_t){.quality = V2_VALID, .value = 6200, .seq = 1};
         healthy(&f, hot);
         TEST_ASSERT_EACH_EQUAL_UINT8(100, f.physical.duty, 3);
@@ -2456,25 +2674,25 @@ static void test_flow_requires_post_enable_pulses_and_blocks_degraded_auto(void)
 {
     fixture_t f;
     begin_checks(&f, &READY);
-    for (unsigned t = 201; t <= 1201; t += 200) {
+    for (unsigned t = 201; t <= 4401; t += 200) {
         f.input.flow = (v2_flow_t){.quality = V2_VALID, .seq = 2, .ml_min = 90, .age_ms = t + 10};
         tach_step(&f, t, 7, 7);
     }
-    f.input.flow.age_ms = 1310;
-    healthy(&f, 1300);
+    f.input.flow.age_ms = 4510;
+    healthy(&f, 4500);
     TEST_ASSERT_EQUAL_UINT(CHECK_FLOW, f.board.power.stage);
     f.input.flow = (v2_flow_t){.quality = V2_VALID, .seq = 3, .ml_min = 1500};
-    healthy(&f, 1400);
+    healthy(&f, 4600);
     ++f.input.flow.seq;
-    healthy(&f, 1600);
+    healthy(&f, 4800);
     TEST_ASSERT_EQUAL_UINT(V2_OUTPUT_RUNNING, f.board.status.output_state);
     f.input.flow.quality = V2_UNAVAILABLE;
-    healthy(&f, 1700);
+    healthy(&f, 4900);
     TEST_ASSERT_TRUE(f.board.status.flags & V2_FLAG_NO_FLOW);
     TEST_ASSERT_EQUAL_UINT(V2_STATE_BLOCKED, v2_acquire(&f.board, V2_HOST_AUTO));
     f.input.flow.quality = V2_VALID;
     ++f.input.flow.seq;
-    healthy(&f, 1800);
+    healthy(&f, 5000);
     TEST_ASSERT_EQUAL_UINT(V2_OK, v2_acquire(&f.board, V2_HOST_AUTO));
 }
 
@@ -2493,7 +2711,7 @@ static void test_tach_overflow_and_saved_spin_floor(void)
     saved.tuning_saved = true;
     saved.tuning.minimum[1] = 35;
     begin_checks(&f, &saved);
-    for (unsigned t = 201; t <= 801; t += 200) tach_step(&f, t, 7, 7);
+    for (unsigned t = 201; t <= 2001; t += 200) tach_step(&f, t, 7, 7);
     TEST_ASSERT_EQUAL_UINT(35, f.physical.duty[2]);
 }
 
@@ -2502,7 +2720,7 @@ static void test_warm_cancel_requires_matching_id_even_when_degraded(void)
     for (unsigned id = 42; id <= 43; ++id) {
         fixture_t f;
         begin_checks(&f, &READY);
-        for (unsigned t = 201; t <= 4201; t += 200) {
+        for (unsigned t = 201; t <= 7401; t += 200) {
             f.input.flow = (v2_flow_t){.quality = V2_VALID, .seq = t, .ml_min = 1500};
             tach_step(&f, t, 5, 7);
         }
@@ -2511,7 +2729,8 @@ static void test_warm_cancel_requires_matching_id_even_when_degraded(void)
         TEST_ASSERT_EQUAL_UINT(id == 42 ? V2_OK : V2_STATE_BLOCKED,
                                v2_power_control(&f.board, 0, id, 4, 0, 0));
         f.input.vbus_high = false;
-        for (unsigned t = 4300; t <= 7300; t += 100) healthy(&f, t);
+        for (unsigned t = 7500; t <= 10500; t += 100) healthy(&f, t);
+        if (id != 42) finish_stop(&f);
         TEST_ASSERT_EQUAL_UINT(id == 42 ? 5 : 0, f.physical.switches);
     }
 }
@@ -2519,11 +2738,14 @@ static void test_warm_cancel_requires_matching_id_even_when_degraded(void)
 int main(void)
 {
     UNITY_BEGIN();
+    RUN_TEST(test_full_duty_stop_takes_two_seconds_before_ack);
+    RUN_TEST(test_staggered_start_and_gradual_stop);
+    RUN_TEST(test_stop_keeps_protection_active_and_survives_disconnect);
     RUN_TEST(test_startup_current_alone_confirms_each_channel_without_tach_updates);
     RUN_TEST(test_startup_never_combines_partial_current_and_rpm_evidence);
     RUN_TEST(test_startup_current_needs_fresh_consecutive_windows_and_a_clean_baseline);
     RUN_TEST(test_spin_current_checks_fractional_mean_before_rounding);
-    RUN_TEST(test_isolation_remeasures_a_contaminated_baseline_before_fan_start);
+    RUN_TEST(test_isolation_remeasures_a_contaminated_baseline_before_pump_b_start);
     RUN_TEST(test_isolation_uses_latest_tach_quality_even_at_first_overlimit);
     RUN_TEST(test_prestart_flow_filter_preserves_unavailable_quality);
     RUN_TEST(test_startup_delta_bounds_transients_and_fan_deadline);
@@ -2545,6 +2767,7 @@ int main(void)
     RUN_TEST(test_power_sequence_and_vbus);
     RUN_TEST(test_interrupted_tests_are_bounded_and_known_stops_survive_migration);
     RUN_TEST(test_vbus_timeout_and_manual_stop_during_standby);
+    RUN_TEST(test_stop_does_not_extend_an_unconfirmed_motor_deadline);
     RUN_TEST(test_self_test_is_preempted_by_trip_monitor_loss_and_stop);
     RUN_TEST(test_startup_isolates_bad_channels_even_during_forced_cooling);
     RUN_TEST(test_open_read_only_and_reconnect);
@@ -2554,6 +2777,7 @@ int main(void)
     RUN_TEST(test_host_auto_uses_fresh_transmitted_references_and_panel_can_take_over);
     RUN_TEST(test_host_auto_rejects_telemetry_captured_before_config_change);
     RUN_TEST(test_host_auto_loop_status_follows_the_applied_target_for_each_loop);
+    RUN_TEST(test_manual_zero_ramps_until_the_switch_is_opened);
     RUN_TEST(test_local_duty_keeps_the_other_actuator_switches);
     RUN_TEST(test_commissioning_save_failure_and_restart);
     RUN_TEST(test_overcurrent_uses_signed_magnitude_for_trip_clear_and_start);

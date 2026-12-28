@@ -283,7 +283,7 @@ static void confirm_action(controller_v2_t *controller, uint32_t now_ms)
         break;
     default: return;
     }
-    result_text = result_label(result);
+    result_text = controller->stopping && selected == STOP ? "" : result_label(result);
 }
 
 void panel_v2_poll_input(controller_v2_t *controller, uint32_t now_ms)
@@ -454,7 +454,8 @@ static void compose(const controller_v2_t *controller)
     const v2_status_t *status = &controller->status;
     /* Treat the unused cells after a shorter string as empty glyphs. */
     memset(text, 0, sizeof(text));
-    snprintf(text[0], sizeof(text[0]), "%s  %s", modes[status->mode], states[status->output_state]);
+    snprintf(text[0], sizeof(text[0]), "%s  %s", modes[status->mode],
+             controller->stopping ? "STOPPING" : states[status->output_state]);
 #if HWCC_V2_ENABLE_EC11
     if (selected == VIEW_ALARMS) {
         compose_alarms(status);
@@ -471,6 +472,7 @@ static void compose(const controller_v2_t *controller)
         message = "OUTPUT PROFILE UNCONFIRMED";
     }
     const v2_power_t *power = &controller->power;
+    if (controller->stopping) message = "RAMPING DOWN";
     if (!message[0] && power->state == POWER_STANDBY) message = "PC STANDBY";
     if (!message[0] && power->state == POWER_PREPARED) message = "WAIT USB POWER OFF";
     if (!message[0] && power->stage > CHECK_IDLE && power->stage < CHECK_COMPLETE) {
